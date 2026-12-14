@@ -164,6 +164,29 @@ export function snapshotClient(snapshot: Snapshot): ClaraClient {
       if (found === undefined) {
         const stored = snapshot.answers[answerKey(name, input)];
         if (stored === undefined) {
+          if (name === 'program.links_for_ticket') {
+            const requested = typeof input.id === 'string' ? input.id : '';
+            let capturedTicket = false;
+            try {
+              capturedTicket = byId.has(normalizeTicketId(requested, key));
+            } catch {
+              capturedTicket = false;
+            }
+            if (capturedTicket && snapshot.programLinksTruncated?.omitted_tickets) {
+              throw new CallError(
+                'LIMIT_EXCEEDED',
+                'Program links for this ticket were omitted from the static snapshot size budget.',
+                `The export omitted ${snapshot.programLinksTruncated.omitted_tickets} per-ticket Program answers; it did not establish whether this ticket has links. Export a smaller ticket set or view the live board.`,
+                413,
+              );
+            }
+            throw new CallError(
+              'NOT_FOUND',
+              'Program links were not included in this older static snapshot.',
+              'Export the board again with a current Clara version. This snapshot does not establish whether the ticket has Program links.',
+              404,
+            );
+          }
           throw new CallError(
             'NOT_FOUND',
             'This snapshot of the board does not hold that.',

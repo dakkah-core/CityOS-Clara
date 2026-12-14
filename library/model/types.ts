@@ -415,6 +415,8 @@ export const EVENT_KINDS = [
   'agent_saved',
   'view_saved',
   'view_deleted',
+  'program_view_saved',
+  'program_view_deleted',
   'doc_saved',
   'doc_deleted',
   'program_saved',

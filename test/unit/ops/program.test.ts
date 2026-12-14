@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { programGet, programPreviewImport, programSave } from '../../../library/ops/program.js';
-import { PROGRAM_PATH } from '../../../library/program/model.js';
+import { PROGRAM_PATH, serializeProgram } from '../../../library/program/model.js';
 import { AGENT, PERSON, testBoard } from '../../helpers/board.js';
 
 describe('program portfolio operations', () => {
@@ -49,6 +49,51 @@ describe('program portfolio operations', () => {
     });
     expect(stale.code).toBe('STALE_EDIT');
     expect((await board.run(programGet, PERSON)).value.program.items[0]?.id).toBe('a');
+  });
+
+  it('does not overwrite a Clara writer that commits after this save reads the portfolio', async () => {
+    const board = testBoard();
+    const original = { version: 1, items: [], sources: [], relationships: [] };
+    await board.run(programSave, PERSON, { program: original });
+    const read = (await board.run(programGet, PERSON)).value;
+    const competing = {
+      ...read.program,
+      items: [
+        {
+          id: 'external',
+          title: 'Concurrent Clara edit',
+          kind: 'task',
+          child_inventory: 'unknown' as const,
+        },
+      ],
+    };
+    const staleCandidate = {
+      ...read.program,
+      items: [{ id: 'candidate', title: 'Stale edit', kind: 'task' }],
+    };
+    const commit = board.storage.commit.bind(board.storage);
+    let injectConcurrentCommit = true;
+    board.storage.commit = async (changes, message, expectedVersion) => {
+      if (injectConcurrentCommit && changes.some((change) => change.path === PROGRAM_PATH)) {
+        injectConcurrentCommit = false;
+        await commit(
+          [{ type: 'write', path: PROGRAM_PATH, content: serializeProgram(competing) }],
+          'concurrent Clara edit',
+        );
+      }
+      return commit(changes, message, expectedVersion);
+    };
+
+    const conflict = await board.refuse(programSave, PERSON, {
+      program: staleCandidate,
+      version: read.version,
+    });
+
+    expect(injectConcurrentCommit).toBe(false);
+    // The engine retries the board-version conflict. On retry the operation sees the newer
+    // portfolio tag and refuses the caller's original version as a stale edit.
+    expect(conflict.code).toBe('STALE_EDIT');
+    expect((await board.run(programGet, PERSON)).value.program.items).toEqual(competing.items);
   });
 
   it('refuses invalid references and never overwrites malformed input on read', async () => {

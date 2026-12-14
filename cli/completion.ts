@@ -8,7 +8,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { TICKETS_DIR } from '../library/format/paths.js';
 import type { Flag } from './args.js';
-import { COMMANDS, type CommandSpec, findCommand, PARENTS } from './commands.js';
+import { COMMANDS, findCommand, PARENTS } from './commands.js';
 import { commandFlags } from './flags.js';
 
 export const SHELLS = ['bash', 'zsh', 'fish'] as const;
@@ -96,43 +96,48 @@ export function completeWords(words: readonly string[], boardDir?: string): stri
   }
   const globals = GLOBAL_FLAGS.map(([name]) => name).filter((name) => name.startsWith('--'));
 
-  const [first, second] = rest;
+  const [first] = rest;
   if (first === undefined) {
     return starting(current.startsWith('-') ? globals : topWords());
   }
-  let spec: CommandSpec | undefined;
-  let after: string[];
-  const subcommands = (parent: string): string[] =>
-    COMMANDS.filter((command) => command.name.startsWith(`${parent} `)).map((command) =>
-      command.name.slice(parent.length + 1),
-    );
-  if (PARENTS.includes(first)) {
-    const subs = COMMANDS.filter((command) => command.name.startsWith(`${first} `));
-    // `clara plan --<tab>` offers the flags of `clara plan` itself.
-    if (second === undefined && !(current.startsWith('-') && findCommand(first) !== undefined)) {
-      const tails = subcommands(first);
-      // `release` is also the ticket command `clara release 12`; `plan` takes no ticket.
-      const takesId = findCommand(first)?.args?.some((arg) => arg.key === 'id') === true;
-      const own = takesId ? ticketIds(boardDir) : [];
-      return starting(current.startsWith('-') ? globals : [...tails, ...own]);
-    }
-    spec = subs.find((command) => command.name === `${first} ${second}`);
-    after = rest.slice(2);
-    if (spec === undefined) {
-      spec = findCommand(first);
-      after = rest.slice(1);
-    }
-  } else {
-    spec = first === 'help' ? undefined : findCommand(first);
-    after = rest.slice(1);
-    if (first === 'help') {
-      // `clara help sprint create` is help for a subcommand, so offer those after a parent.
-      if (after.length === 0) return starting(topWords());
-      if (after.length === 1 && PARENTS.includes(after[0] as string)) {
-        return starting(subcommands(after[0] as string));
-      }
-    }
+  const subcommands = (parent: string): string[] => [
+    ...new Set(
+      COMMANDS.filter((command) => command.name.startsWith(`${parent} `)).map(
+        (command) => command.name.slice(parent.length + 1).split(' ')[0] as string,
+      ),
+    ),
+  ];
+  if (first === 'help') {
+    const target = rest.slice(1).join(' ');
+    if (target === '') return starting(topWords());
+    if (PARENTS.includes(target)) return starting(subcommands(target));
+    return [];
   }
+
+  const exactParent = PARENTS.filter((parent) => {
+    const parts = parent.split(' ');
+    return rest.length === parts.length && parts.every((part, index) => part === rest[index]);
+  }).sort((left, right) => right.split(' ').length - left.split(' ').length)[0];
+  // When the cursor is after an incomplete command prefix, offer just its next word. This
+  // lets `program view <tab>` complete the third-level saved-view verbs.
+  if (
+    exactParent !== undefined &&
+    !(current.startsWith('-') && findCommand(exactParent) !== undefined)
+  ) {
+    if (current.startsWith('-')) return starting(globals);
+    const own = findCommand(exactParent);
+    const takesId = own?.args?.some((arg) => arg.key === 'id') === true;
+    return starting([...subcommands(exactParent), ...(takesId ? ticketIds(boardDir) : [])]);
+  }
+
+  const command =
+    COMMANDS.filter((candidate) => {
+      const parts = candidate.name.split(' ');
+      return parts.length <= rest.length && parts.every((part, index) => part === rest[index]);
+    }).sort((left, right) => right.name.split(' ').length - left.name.split(' ').length)[0] ??
+    (rest.length === 1 ? findCommand(rest[0] as string) : undefined);
+  const spec = command;
+  const after = command === undefined ? [] : rest.slice(command.name.split(' ').length);
   if (spec === undefined) return [];
 
   const flags = commandFlags(spec);

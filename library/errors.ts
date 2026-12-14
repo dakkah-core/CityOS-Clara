@@ -16,6 +16,7 @@ export const ERROR_CODES = {
   INVALID_ID: 'The id is not a ticket, sprint or release id.',
   INVALID_PATH: 'A file path is unsafe or outside the board.',
   INVALID_QUERY: 'The query could not be parsed.',
+  LIMIT_EXCEEDED: 'A bounded result could not fit within the requested size limit.',
   UNKNOWN_COMMAND: 'No such command or operation.',
   // refused: a rule of the board said no
   CLAIM_HELD: 'Someone else holds the ticket.',
@@ -92,6 +93,7 @@ const KIND_BY_CODE: Record<ErrorCode, ErrorKind> = {
   INVALID_PATH: 'usage',
   INVALID_QUERY: 'usage',
   UNKNOWN_COMMAND: 'usage',
+  LIMIT_EXCEEDED: 'error',
   CLAIM_HELD: 'refused',
   CLAIM_DEPENDENCY: 'refused',
   CLAIM_WIP_LIMIT: 'refused',

@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { execute } from '../../../library/index.js';
-import { programProject, programSave } from '../../../library/ops/program.js';
+import {
+  programLinksForTicket,
+  programProject,
+  programSave,
+} from '../../../library/ops/program.js';
 import { ticketArchive } from '../../../library/ops/tickets.js';
 import { PROGRAM_PATH } from '../../../library/program/model.js';
-import { projectProgramSnapshot } from '../../../library/program/projection.js';
+import {
+  PROGRAM_LINKS_FOR_TICKET_LIMIT,
+  projectProgramSnapshot,
+} from '../../../library/program/projection.js';
 import type { Storage, StorageEntry, StorageFile } from '../../../library/storage/types.js';
 import { AGENT, PERSON, testBoard } from '../../helpers/board.js';
 
@@ -426,5 +433,193 @@ describe('program.project', () => {
     expect((await board.refuse(programProject, AGENT)).code).toBe('PERSON_ONLY');
     expect(programProject.doors).toEqual(['cli', 'rest', 'sdk']);
     expect(programProject.readOnly).toBe(true);
+  });
+});
+
+describe('program.links_for_ticket', () => {
+  it('distinguishes a missing portfolio from an existing empty one and refuses a missing ticket', async () => {
+    const board = testBoard();
+    const id = await board.create('No Program membership');
+    const before = board.storage.snapshot();
+
+    const missing = (await board.run(programLinksForTicket, PERSON, { id })).value;
+    expect(missing).toMatchObject({ exists: false, total_matches: 0, returned: 0, omitted: 0 });
+
+    await savePortfolio(board, []);
+    const empty = (await board.run(programLinksForTicket, PERSON, { id })).value;
+    expect(empty).toMatchObject({ exists: true, total_matches: 0, returned: 0, omitted: 0 });
+    expect(board.storage.snapshot()).not.toEqual(before);
+
+    const error = await board.refuse(programLinksForTicket, PERSON, { id: 'GEN-404' });
+    expect(error.code).toBe('NOT_FOUND');
+    expect(programLinksForTicket.readOnly).toBe(true);
+    expect(programLinksForTicket.callers).toEqual(['person']);
+    expect(programLinksForTicket.doors).toEqual(['rest', 'sdk']);
+  });
+
+  it('finds exact canonical links after the projection prefix, returns metadata and reports its cap', async () => {
+    const board = testBoard();
+    const id = await board.create('Many Program references', { status: 'todo', assignee: 'ada' });
+    const unlinked = Array.from({ length: 205 }, (_, index) => ({
+      id: `unlinked-${index}`,
+      title: `Unlinked ${index}`,
+      kind: 'task',
+      child_inventory: 'complete',
+    }));
+    const linked = Array.from({ length: PROGRAM_LINKS_FOR_TICKET_LIMIT + 2 }, (_, index) => ({
+      id: `linked-${String(index).padStart(2, '0')}`,
+      title: `Linked Program ${index}`,
+      kind: 'workstream',
+      ticket_id: index % 2 === 0 ? id : id.replace('GEN-', ''),
+      status: 'active',
+      health: 'watch',
+      owner: 'Program owner snapshot',
+      child_inventory: 'complete',
+      progress: 60,
+      weight: 2,
+      schedule_state: 'scheduled',
+      start_date: '2026-12-01',
+      due_date: '2026-12-31',
+    }));
+    const items = [
+      ...unlinked,
+      ...linked,
+      { id: 'foreign', title: 'Foreign board only', kind: 'task', ticket_id: 'OTH-1' },
+      { id: 'malformed', title: 'Malformed reference', kind: 'task', ticket_id: 'no-ticket' },
+    ];
+    await savePortfolio(board, items);
+    const before = board.storage.snapshot();
+
+    const { value } = await board.run(programLinksForTicket, PERSON, { id: '1' });
+
+    expect(value).toMatchObject({
+      ticket_id: id,
+      ticket_archived: false,
+      exists: true,
+      board_key: 'GEN',
+      board_identity_state: 'unbound',
+      total_matches: PROGRAM_LINKS_FOR_TICKET_LIMIT + 2,
+      returned: PROGRAM_LINKS_FOR_TICKET_LIMIT,
+      omitted: 2,
+    });
+    expect(value.items[0]).toEqual({
+      item_id: 'linked-00',
+      program: expect.objectContaining({
+        title: 'Linked Program 0',
+        kind: 'workstream',
+        status_recorded: 'active',
+        health_recorded: 'watch',
+        owner_recorded: 'Program owner snapshot',
+        child_inventory: 'complete',
+        weight: 2,
+        progress: expect.objectContaining({ value: 60, reason: 'known' }),
+        schedule: {
+          state: 'scheduled',
+          start_date: '2026-12-01',
+          due_date: '2026-12-31',
+        },
+      }),
+      snapshot_diff: ['title', 'status', 'owner'],
+    });
+    expect(value.items.every((entry) => !entry.item_id.startsWith('unlinked-'))).toBe(true);
+    expect(
+      value.items.every((entry) => entry.item_id !== 'foreign' && entry.item_id !== 'malformed'),
+    ).toBe(true);
+    expect(board.storage.snapshot()).toEqual(before);
+  });
+
+  it('returns every selected-board link to an archived ticket', async () => {
+    const board = testBoard();
+    const id = await board.create('Archived Program target');
+    await savePortfolio(board, [
+      { id: 'archived-item', title: 'Archived Program item', kind: 'task', ticket_id: id },
+    ]);
+    await board.run(ticketArchive, PERSON, { id });
+
+    const { value } = await board.run(programLinksForTicket, PERSON, { id });
+
+    expect(value.ticket_archived).toBe(true);
+    expect(value.items.map((item) => item.item_id)).toEqual(['archived-item']);
+  });
+
+  it('uses the public SDK execute API for people and refuses agent callers', async () => {
+    const board = testBoard();
+    const id = await board.create('SDK Program links');
+    await savePortfolio(board, [
+      { id: 'sdk-program-item', title: 'SDK Program entry', kind: 'task', ticket_id: id },
+    ]);
+    const before = board.storage.snapshot();
+
+    const result = await execute(programLinksForTicket, board.session, PERSON, { id });
+
+    expect(result.value.items.map((item) => item.item_id)).toEqual(['sdk-program-item']);
+    expect(board.storage.snapshot()).toEqual(before);
+    expect((await board.refuse(programLinksForTicket, AGENT, { id })).code).toBe('PERSON_ONLY');
+  });
+
+  it('does not report zero links when the portfolio is unreadable or oversized', async () => {
+    const board = testBoard();
+    const id = await board.create('Program file error');
+    await board.storage.commit(
+      [{ type: 'write', path: PROGRAM_PATH, content: '{ broken json' }],
+      'malformed isolated portfolio',
+    );
+    expect((await board.refuse(programLinksForTicket, PERSON, { id })).code).toBe('INVALID_INPUT');
+
+    await board.storage.commit(
+      [{ type: 'write', path: PROGRAM_PATH, content: ' '.repeat(2_000_001) }],
+      'oversized isolated portfolio',
+    );
+    const error = await board.refuse(programLinksForTicket, PERSON, { id });
+    expect(error.code).toBe('INVALID_INPUT');
+    expect(error.message).toContain('too large');
+  });
+
+  it.each([
+    { companion: 'archive', active: 'tickets' },
+    { companion: 'tickets', active: 'archive' },
+  ])(
+    'refuses a $companion companion file that appears during the read',
+    async ({ companion, active }) => {
+      const board = testBoard();
+      const id = await board.create('Companion path race');
+      if (active === 'archive') await board.run(ticketArchive, PERSON, { id });
+      await savePortfolio(board, [
+        { id: 'linked', title: 'Companion path race', kind: 'task', ticket_id: id },
+      ]);
+      const activePath = `${active}/${id}.md`;
+      const companionPath = `${companion}/${id}.md`;
+      const activeFile = await board.storage.read(activePath);
+      expect(activeFile).not.toBeNull();
+      let companionLists = 0;
+      overrideStorage(board, {
+        list: async (prefix, base) => {
+          const entries = await base.list(prefix);
+          if (prefix !== companion || ++companionLists < 2) return entries;
+          return [...entries, { path: companionPath, tag: 'external-companion-file' }];
+        },
+      });
+
+      const error = await board.refuse(programLinksForTicket, PERSON, { id });
+
+      expect(error.code).toBe('CONFLICT');
+      expect(error.message).toContain('changed or could not be verified');
+    },
+  );
+
+  it('refuses a matching live ticket when its archived path is already unreadable', async () => {
+    const board = testBoard();
+    const id = await board.create('Malformed archive companion');
+    await board.storage.commit(
+      [{ type: 'write', path: `archive/${id}.md`, content: 'broken archive record' }],
+      'malformed companion fixture',
+    );
+    await savePortfolio(board, [
+      { id: 'linked', title: 'Malformed archive companion', kind: 'task', ticket_id: id },
+    ]);
+
+    const error = await board.refuse(programLinksForTicket, PERSON, { id });
+
+    expect(error.code).toBe('PARSE_ERROR');
   });
 });

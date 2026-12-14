@@ -191,6 +191,9 @@ export function eventText(event: Event, max = 80, quote = true): string {
     case 'view_saved':
     case 'view_deleted':
       return `${event.kind === 'view_saved' ? 'saved' : 'deleted'} view ${text('view')}`.trimEnd();
+    case 'program_view_saved':
+    case 'program_view_deleted':
+      return `${event.kind === 'program_view_saved' ? 'saved' : 'deleted'} Program view ${text('view')}`.trimEnd();
     case 'doc_saved':
       if (text('from') !== '') return `moved ${text('from')} to ${text('path')}`;
       return text('path') === 'idea.md'

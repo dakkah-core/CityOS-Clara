@@ -103,6 +103,13 @@ describe('completeWords for commands with subcommands', () => {
     expect(completeWords(['view', ''])).toEqual(['list', 'save', 'delete']);
   });
 
+  it('completes each level of nested Program view commands and flags after the full name', () => {
+    expect(completeWords(['program', ''])).toEqual(['project', 'search', 'view']);
+    expect(completeWords(['program', 'view', ''])).toEqual(['list', 'save', 'delete']);
+    expect(completeWords(['program', 'view', 'l'])).toEqual(['list']);
+    expect(completeWords(['program', 'view', 'list', '--'])).toContain('--json');
+  });
+
   it('offers both the subcommands of release and ticket ids, as release is also a command', () => {
     const board = boardWithTickets();
     expect(completeWords(['release', ''], board)).toEqual([

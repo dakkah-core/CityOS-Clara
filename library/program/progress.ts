@@ -15,6 +15,24 @@ export interface ProgramProgress {
   total_weight: number | null;
 }
 
+const PROGRESS_REASON_TEXT: Record<ProgressReason, string> = {
+  known: '',
+  incomplete_children: 'Child inventory is incomplete',
+  unknown_children: 'Child inventory is unknown',
+  missing_progress: 'Progress is not recorded',
+  missing_weight: 'A required weight is unknown',
+  unknown_descendant: 'A descendant has unknown progress',
+};
+
+/** The single displayed form used by Program views and Program query matching. */
+export function formatProgramProgress(progress: ProgramProgress | undefined): string {
+  if (progress === undefined) return 'Unknown — item not found';
+  if (progress.value === null) {
+    return `Unknown — ${PROGRESS_REASON_TEXT[progress.reason] ?? 'progress is unavailable'}`;
+  }
+  return `${Number(progress.value.toFixed(2))}%`;
+}
+
 /**
  * Computes only over the primary parent relation, never secondary associations. A value is
  * available only with confirmed child inventory and known required values. No result is

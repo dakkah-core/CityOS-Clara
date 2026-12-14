@@ -26,6 +26,7 @@ import { oneLine } from '../context/render.js';
 import { isoSeconds } from '../env.js';
 import { fail } from '../errors.js';
 import { isRaw } from '../format/body.js';
+import { CONFIG_PATH } from '../format/paths.js';
 import type { Board } from '../model/board.js';
 import { normalizeTicketId } from '../model/ids.js';
 import type { Plan } from '../model/plan.js';
@@ -606,6 +607,8 @@ export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
         board.storage,
         contextTickets,
         loaded.version,
+        loaded.config.key,
+        loaded.tags.get(CONFIG_PATH),
       );
       if (programContext.warning !== undefined) {
         prompt += `\n\n## Program context unavailable\n\n${programContext.warning}`;

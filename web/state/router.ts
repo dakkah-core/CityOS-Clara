@@ -35,8 +35,8 @@ export interface Route {
   /** The ticket open in the panel. */
   ticket?: string;
   /**
-   * The view's own settings: `q` (the filter), `group`, `ticket` and `actor` for activity,
-   * `days` for insights, `sprint` or `epic` for the graph, `doc` for the docs.
+   * The view's own settings: Program `q`, sort and exact `programItem`; `group`, `ticket` and
+   * `actor` for activity; `days` for insights; `sprint` or `epic` for the graph; `doc` for docs.
    */
   params: Readonly<Record<string, string>>;
 }

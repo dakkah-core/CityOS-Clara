@@ -1,5 +1,5 @@
 import type { Program, ProgramItem } from '../../../library/program/model.js';
-import type { calculateProgramProgress } from '../../../library/program/progress.js';
+import { formatProgramProgress } from '../../../library/program/progress.js';
 
 export interface ProgramNode {
   item: ProgramItem;
@@ -39,20 +39,5 @@ export function hierarchyOf(program: Program): ProgramNode[] {
   return roots;
 }
 
-const reasons: Record<string, string> = {
-  incomplete_children: 'Child inventory is incomplete',
-  unknown_children: 'Child inventory is unknown',
-  missing_progress: 'Progress is not recorded',
-  missing_weight: 'A required weight is unknown',
-  unknown_descendant: 'A descendant has unknown progress',
-};
-
 /** Never substitute a missing progress value with zero or with a ticket status. */
-export function progressText(
-  progress: ReturnType<typeof calculateProgramProgress>[string] | undefined,
-): string {
-  if (progress === undefined) return 'Unknown — item not found';
-  if (progress.value === null)
-    return `Unknown — ${reasons[progress.reason] ?? 'progress is unavailable'}`;
-  return `${Number(progress.value.toFixed(2))}%`;
-}
+export const progressText = formatProgramProgress;

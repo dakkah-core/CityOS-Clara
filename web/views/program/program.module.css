@@ -19,6 +19,35 @@
 .toolbar {
   justify-content: space-between;
 }
+
+.search {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) auto;
+  align-items: center;
+  gap: var(--clara-space-2);
+}
+.search label,
+.search p {
+  grid-column: 1 / -1;
+}
+.search input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--clara-space-2) var(--clara-space-3);
+  border: 1px solid var(--clara-border-strong);
+  border-radius: var(--clara-radius-sm);
+  color: var(--clara-text);
+  background: var(--clara-surface);
+  font: inherit;
+}
+.search input:focus-visible {
+  outline: 2px solid var(--clara-focus);
+  outline-offset: 2px;
+}
+.search p {
+  margin: 0;
+}
 .summary,
 .panel,
 .detail {
@@ -138,7 +167,23 @@
   font: var(--clara-text-xs);
 }
 .mapButton {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  justify-content: space-evenly;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--clara-text);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
+}
+.mapButton:focus-visible {
+  outline: 3px solid var(--clara-focus);
+  outline-offset: -4px;
 }
 .mapNode {
   fill: var(--clara-surface);
@@ -151,11 +196,11 @@
   stroke-width: 4;
 }
 .mapNodeTitle {
-  fill: var(--clara-text);
+  color: var(--clara-text);
   font: var(--clara-text-lg);
 }
 .mapNodeMeta {
-  fill: var(--clara-text-2);
+  color: var(--clara-text-2);
   font: var(--clara-text-xs);
 }
 .scheduleScroll {
@@ -181,8 +226,71 @@
 .scheduleDue {
   fill: var(--clara-warm);
 }
+.savedViews {
+  margin-block: var(--clara-space-3);
+  padding: var(--clara-space-3);
+  border: 1px solid var(--clara-border);
+  border-radius: var(--clara-radius-md);
+  background: var(--clara-surface);
+}
+.savedViews > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.savedViewList,
+.savedViewDiagnostics {
+  display: grid;
+  gap: var(--clara-space-2);
+  margin: var(--clara-space-3) 0;
+  padding-inline-start: var(--clara-space-4);
+}
+.savedViewList li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--clara-space-2);
+}
+.savedViewList li > div {
+  display: grid;
+  min-width: min(100%, 18rem);
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.savedViewSave {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--clara-space-2);
+  margin-top: var(--clara-space-3);
+}
+.savedViewSave label,
+.savedViewSave p {
+  flex-basis: 100%;
+}
+.savedViewSave input {
+  min-width: min(100%, 16rem);
+  padding: var(--clara-space-2);
+  border: 1px solid var(--clara-border-strong);
+  border-radius: var(--clara-radius-sm);
+  background: var(--clara-surface);
+  color: var(--clara-text);
+  font: inherit;
+}
+.savedViewSave input:focus-visible {
+  outline: 3px solid var(--clara-focus);
+  outline-offset: 2px;
+}
 @media (max-width: 767px) {
   .layout {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  .search {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .search label,
+  .search p {
+    grid-column: 1;
   }
 }

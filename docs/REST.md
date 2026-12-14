@@ -26,7 +26,7 @@ curl -s http://127.0.0.1:25272/api/ops/ticket.list \
 | Route | What it does |
 | --- | --- |
 | `GET /api/session` | Who the server acts as and which Clara it is: `{ "ok": true, "value": { "actor", "version" } }`, and `simulation`, what to say on every screen, when `clara demo` serves the board. A [hosted board](HOSTED.md) adds `account`: `{ "repo", "signedIn" }`, and `"canChange": false` when GitHub lets the signed-in account read the repository but not push to it. |
-| `POST /api/ops/<name>` | Runs one of the 94 [operations](#operations) below. |
+| `POST /api/ops/<name>` | Runs one of the 98 [operations](#operations) below. |
 | `GET /api/events` | The board as it changes, as Server-Sent Events; see [Live updates](#live-updates). |
 | `GET /api/attachments/<id>/<name>` | An attachment's bytes, such as `/api/attachments/GEN-12/shot.png`: `Content-Type` is the type read from the bytes (PNG, JPEG, GIF or WebP), with `X-Content-Type-Options: nosniff` and `Content-Disposition: inline`. A name that is not an attachment's is `400`, and a file that is missing or not one of those images is `404`. |
 
@@ -87,9 +87,13 @@ A comment line arrives every 25 seconds while nothing changes, so nothing betwee
 | [`board.get`](#boardget) | Read the whole board | yes |
 | [`board.at`](#boardat) | Show the board at a past moment | yes |
 | [`program.get`](#programget) | Read the program portfolio | yes |
+| [`program.links_for_ticket`](#programlinks_for_ticket) | Show Program entries linked to a ticket | yes |
 | [`program.project`](#programproject) | Project the program onto Clara tickets | yes |
 | [`program.preview_import`](#programpreview_import) | Preview a program import | yes |
 | [`program.save`](#programsave) | Save the program portfolio |  |
+| [`program.view.list`](#programviewlist) | List saved Program views | yes |
+| [`program.view.save`](#programviewsave) | Save a Program view |  |
+| [`program.view.delete`](#programviewdelete) | Delete a Program view |  |
 | [`config.get`](#configget) | Show the settings | yes |
 | [`config.set`](#configset) | Change a setting |  |
 | [`ticket.create`](#ticketcreate) | Create a ticket |  |
@@ -238,6 +242,16 @@ It takes an empty object, `{}`.
 
 It takes an empty object, `{}`.
 
+### program.links_for_ticket
+
+**Show Program entries linked to a ticket.** Reads a bounded list of exact Program ticket references in the selected Clara board. These are recorded links, not proof of CityOS ownership or cross-board identity.
+
+`POST /api/ops/program.links_for_ticket`. Reads only. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `id` | string, up to 40 characters | yes | The ticket: 12, gen-12 or GEN-12. |
+
 ### program.project
 
 **Project the program onto Clara tickets.** Reads a bounded program snapshot and resolves its ticket links only in the selected Clara board. Board version and portfolio file tag are distinct; copied ticket fields are never written back.
@@ -267,6 +281,40 @@ It takes an empty object, `{}`.
 | --- | --- | --- | --- |
 | `program` | object | yes |  |
 | `version` | string, up to 200 characters |  |  |
+
+### program.view.list
+
+**List saved Program views.** Lists up to 100 versioned Program query presets from `program/views/`. Ticket saved views remain separate.
+
+`POST /api/ops/program.view.list`. Reads only. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `name` | string |  | The name. |
+
+### program.view.save
+
+**Save a Program view.** Creates or updates one versioned Program query preset. A supplied file tag fences edits from a stale web list.
+
+`POST /api/ops/program.view.save`. Changes the board. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `name` | string | yes | The name. |
+| `query` | string, up to 2000 characters | yes | A query, such as status:todo label:auth. See docs/QUERY.md. |
+| `sort` | object |  |  |
+| `expected_tag` | string, up to 1024 characters, or `null` |  |  |
+
+### program.view.delete
+
+**Delete a Program view.** Deletes one saved Program view file. A supplied file tag fences deletion from a stale web list.
+
+`POST /api/ops/program.view.delete`. Changes the board. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `name` | string | yes | The name. |
+| `expected_tag` | string, up to 1024 characters, or `null` |  |  |
 
 ### config.get
 

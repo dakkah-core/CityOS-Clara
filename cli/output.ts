@@ -67,6 +67,47 @@ export function readable(
             'Program portfolio (inventory completeness is recorded per item):',
             JSON.stringify(value.program, null, 2),
           ];
+    case 'program view list': {
+      const entries = value.views as Array<{
+        view: { name: string; query: string; sort?: { key: string; direction: string } };
+      }>;
+      const diagnostics = value.diagnostics as Array<{ file_name: string; message: string }>;
+      const total = Number(value.total_files ?? entries.length);
+      const checked = Number(value.checked_files ?? total);
+      const omitted = Number(value.omitted_files ?? 0);
+      const lines =
+        entries.length === 0
+          ? ['There are no readable saved Program views.']
+          : [
+              ...table(
+                entries.map(({ view }) => [
+                  p.bold(oneLine(view.name)),
+                  oneLine(view.query) || '(all recorded items)',
+                  view.sort === undefined
+                    ? ''
+                    : `${view.sort.key}:${view.sort.direction}`,
+                ]),
+                pr.columns,
+                1,
+              ),
+            ];
+      lines.push(`${checked} of ${total} saved Program view files checked; ${omitted} omitted by the 100-file limit.`);
+      for (const diagnostic of diagnostics) {
+        lines.push(`Could not use ${oneLine(diagnostic.file_name)}: ${oneLine(diagnostic.message)}`);
+      }
+      return lines;
+    }
+    case 'program view save': {
+      const view = value.view as { name: string; query: string; sort?: { key: string; direction: string } };
+      const status = value.unchanged === true ? 'already up to date' : 'saved';
+      const query = view.query === '' ? 'all recorded Program items' : oneLine(view.query);
+      const sort = view.sort === undefined ? '' : `; Table sort ${view.sort.key}:${view.sort.direction}`;
+      return [`Program view ${oneLine(view.name)} ${status}: ${query}${sort}.`];
+    }
+    case 'program view delete':
+      return value.deleted === true
+        ? [`Deleted Program view ${oneLine(String(input.name ?? ''))}.`]
+        : [`There is no saved Program view named ${oneLine(String(input.name ?? ''))}.`];
     case 'program project': {
       const projection = value as unknown as ProgramProjection;
       const lines = [

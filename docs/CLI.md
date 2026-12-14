@@ -16,10 +16,10 @@ Ticket ids can be written `12`, `gen-12` or `GEN-12`. Where a command takes a qu
 - **Setup:** [`init`](#clara-init), [`doctor`](#clara-doctor), [`migrate`](#clara-migrate), [`config`](#clara-config), [`completion`](#clara-completion), [`import`](#clara-import), [`demo`](#clara-demo), [`trust`](#clara-trust), [`notify test`](#clara-notify-test)
 - **Tickets:** [`add`](#clara-add), [`templates`](#clara-templates), [`show`](#clara-show), [`context`](#clara-context), [`list`](#clara-list), [`edit`](#clara-edit), [`move`](#clara-move), [`assign`](#clara-assign), [`claim`](#clara-claim), [`release`](#clara-release), [`block`](#clara-block), [`answer`](#clara-answer), [`comment`](#clara-comment), [`attach`](#clara-attach), [`checkpoint`](#clara-checkpoint), [`complete`](#clara-complete), [`link`](#clara-link), [`unlink`](#clara-unlink), [`rank`](#clara-rank), [`archive`](#clara-archive), [`restore`](#clara-restore), [`undo`](#clara-undo), [`open`](#clara-open)
 - **Review:** [`verify`](#clara-verify), [`review`](#clara-review), [`approve`](#clara-approve), [`land`](#clara-land), [`request-changes`](#clara-request-changes), [`reject`](#clara-reject)
-- **Flow:** [`next`](#clara-next), [`board`](#clara-board), [`inbox`](#clara-inbox), [`workspace`](#clara-workspace), [`projects`](#clara-projects), [`standup`](#clara-standup), [`log`](#clara-log), [`search`](#clara-search), [`status`](#clara-status), [`program`](#clara-program), [`program project`](#clara-program-project), [`serve`](#clara-serve)
+- **Flow:** [`next`](#clara-next), [`board`](#clara-board), [`inbox`](#clara-inbox), [`workspace`](#clara-workspace), [`projects`](#clara-projects), [`standup`](#clara-standup), [`log`](#clara-log), [`search`](#clara-search), [`status`](#clara-status), [`program`](#clara-program), [`program project`](#clara-program-project), [`program search`](#clara-program-search), [`serve`](#clara-serve)
 - **Planning:** [`idea`](#clara-idea), [`plan`](#clara-plan), [`split`](#clara-split), [`estimate`](#clara-estimate), [`refine`](#clara-refine), [`plan show`](#clara-plan-show), [`plan edit`](#clara-plan-edit), [`plan apply`](#clara-plan-apply), [`plan discard`](#clara-plan-discard), [`plan list`](#clara-plan-list), [`scan`](#clara-scan), [`docs list`](#clara-docs-list), [`docs show`](#clara-docs-show), [`docs pages`](#clara-docs-pages), [`docs page`](#clara-docs-page), [`docs propose`](#clara-docs-propose), [`docs accept`](#clara-docs-accept), [`docs reject`](#clara-docs-reject), [`brain`](#clara-brain), [`brain init`](#clara-brain-init), [`brain lint`](#clara-brain-lint), [`brain index`](#clara-brain-index), [`brain search`](#clara-brain-search), [`brain read`](#clara-brain-read), [`brain write`](#clara-brain-write), [`brain rename`](#clara-brain-rename), [`brain delete`](#clara-brain-delete), [`brain capture`](#clara-brain-capture), [`meeting`](#clara-meeting), [`routine list`](#clara-routine-list), [`routine run`](#clara-routine-run)
 - **Sprints and releases:** [`sprint create`](#clara-sprint-create), [`sprint edit`](#clara-sprint-edit), [`sprint start`](#clara-sprint-start), [`sprint close`](#clara-sprint-close), [`sprint show`](#clara-sprint-show), [`sprint list`](#clara-sprint-list), [`release create`](#clara-release-create), [`release show`](#clara-release-show), [`release ship`](#clara-release-ship), [`release list`](#clara-release-list)
-- **Views:** [`view list`](#clara-view-list), [`view save`](#clara-view-save), [`view delete`](#clara-view-delete)
+- **Views:** [`program view list`](#clara-program-view-list), [`program view save`](#clara-program-view-save), [`program view delete`](#clara-program-view-delete), [`view list`](#clara-view-list), [`view save`](#clara-view-save), [`view delete`](#clara-view-delete)
 - **Agents:** [`setup`](#clara-setup), [`mcp`](#clara-mcp), [`agents`](#clara-agents), [`ask`](#clara-ask), [`do`](#clara-do), [`start`](#clara-start), [`chat-hook`](#clara-chat-hook), [`work`](#clara-work), [`runs`](#clara-runs), [`chats`](#clara-chats), [`prs`](#clara-prs), [`top`](#clara-top), [`logs`](#clara-logs), [`stop`](#clara-stop), [`allow`](#clara-allow), [`deny`](#clara-deny), [`resume`](#clara-resume)
 - **Git:** [`sync`](#clara-sync), [`hooks install`](#clara-hooks-install), [`hooks remove`](#clara-hooks-remove), [`badge`](#clara-badge), [`export`](#clara-export), [`github setup`](#clara-github-setup), [`github action`](#clara-github-action)
 - **Numbers:** [`stats`](#clara-stats), [`forecast`](#clara-forecast), [`retro`](#clara-retro), [`scorecard`](#clara-scorecard)
@@ -1060,6 +1060,30 @@ clara program project --json
 
 Runs `program.project`.
 
+### clara program search
+
+Search Program records and checked selected-board ticket facts.
+
+```
+clara program search [query...] [flags]
+```
+
+Uses the same Program fields and unknown-result rules as the Program view. Terms are ANDed; quote phrases. Fields: program.id, program.title, program.kind, program.status, program.health, program.owner, program.progress, program.progress_recorded, program.schedule, program.source, program.relationship, ticket.id, ticket.title, ticket.type, ticket.status, ticket.priority and ticket.assignee. program.progress is the effective full-scope rollup; program.progress_recorded is the saved input. Program facts search all loaded records; current ticket facts are checked only in the bounded selected-board projection, with unresolved candidates reported as unknown. Query text is limited to 2,000 characters. This person-only command is separate from clara program, clara program project and ticket saved views. Use --view to run a saved Program preset; a positional query and --view cannot be combined. Results keep portfolio order; preset Table sorting is not applied by CLI. --limit bounds displayed matches and unknown candidates separately.
+
+| Flag | What it does |
+| --- | --- |
+| `--view <text>` | Run the query stored in a saved Program view. |
+| `--limit <n>` | Matches and unknown candidates to show (default 50, maximum 200). |
+
+```sh
+clara program search program.status:active
+clara program search ticket.status:in_progress --limit 25
+clara program search "payment readiness" --json
+clara program search --view payments-ready --json
+```
+
+Runs `program.project`.
+
 ### clara serve
 
 Open the board in a browser, from this machine only.
@@ -1927,6 +1951,69 @@ Runs `release.list`.
 
 ## Views
 
+### clara program view list
+
+List saved Program query presets.
+
+```
+clara program view list [flags]
+```
+
+Lists up to 100 versioned Program views from this board. These are separate from ticket views and are not included in static exports.
+
+| Flag | What it does |
+| --- | --- |
+| `--name <text>` | The name. |
+
+```sh
+clara program view list
+clara program view list --json
+```
+
+Runs `program.view.list`.
+
+### clara program view save
+
+Save the current Program query as a named preset.
+
+```
+clara program view save <name> [query...] [flags]
+```
+
+Saves a Program query and optional Table sort in a versioned file separate from ticket saved views. An empty query means all recorded Program items. Use --sort key[:asc|desc] to save a Table sort; no query results or ticket facts are saved. This person-only preset is reevaluated on the current Program projection when applied in the Web view.
+
+| Flag | What it does |
+| --- | --- |
+| `--sort <text>` | Optional Table sort: title, kind, status, progress, owner or ticket, with :asc or :desc. |
+
+```sh
+clara program view save active program.status:active
+clara program view save payments ticket.status:in_progress --sort progress:desc
+clara program view save by-title --sort title
+```
+
+Runs `program.view.save`.
+
+### clara program view delete
+
+Delete a saved Program preset.
+
+```
+clara program view delete <name> [flags]
+```
+
+Deletes one saved Program view file. A supplied file tag fences deletion from a stale web list.
+
+| Flag | What it does |
+| --- | --- |
+| `--expected-tag <text>` | none clears it. |
+
+```sh
+clara program view delete payments
+```
+
+Runs `program.view.delete`.
+
 ### clara view list
 
 List saved views.
@@ -2430,7 +2517,7 @@ Write the board as a read-only website, or its tickets as JSON, CSV or Markdown.
 clara export [query...] [flags]
 ```
 
-With --static, writes a website of the board into a folder of the repository: Clara's web app, with a snapshot of the board written into its page. It shows the board, backlog, sprint, graph, activity, docs and insights as they stand now, with filters, ticket timelines and the replay, and nothing on it can be changed. The page asks nothing of the network and carries its own content security policy, so any static host can serve the folder as it is. It names the commit the board was at when the board is committed, and says when it is not. Only what the repository holds goes on the page, never what .clara/.local keeps on this machine, such as runs, plans and undo history. The folder must be new or empty, or hold a board exported before: then its page and scripts are replaced, and its other files, such as a CNAME, are kept. With --format instead, prints the tickets a query finds, the same query `clara list` takes, or writes them to the file --out names inside the repository. `json` is an array of tickets with every field, as `clara list --json` gives them. `csv` has a header row and these columns, in this order: id, title, status, type, priority, assignee, points, labels (joined with `;`), sprint, epic, due, created, updated. A cell that starts with `=`, `+`, `-` or `@`, which a spreadsheet would run as a formula, is written after a `'`, so it shows as text. `md` is a report with a table for each status. --static and --format cannot be given together.
+With --static, writes a website of the board into a folder of the repository: Clara's web app, with a snapshot of the board written into its page. It shows the board, backlog, sprint, graph, activity, docs and insights as they stand now, with filters, ticket timelines and the replay, and nothing on it can be changed. For each ticket, the snapshot may also include bounded Program-link metadata from this board's portfolio; these labels, recorded ownership, progress and source metadata become part of the published website, so review them before hosting it. Source locations and documents are not included, and the static page cannot open the full Program item. The combined serialized Program answer entries and any truncation marker are limited to 2 MB; links beyond that limit are marked unavailable, not treated as absent. The page asks nothing of the network and carries its own content security policy, so any static host can serve the folder as it is. It names the commit the board was at when the board is committed, and says when it is not. Only what the repository holds goes on the page, never what .clara/.local keeps on this machine, such as runs, plans and undo history. The folder must be new or empty, or hold a board exported before: then its page and scripts are replaced, and its other files, such as a CNAME, are kept. With --format instead, prints the tickets a query finds, the same query `clara list` takes, or writes them to the file --out names inside the repository. `json` is an array of tickets with every field, as `clara list --json` gives them. `csv` has a header row and these columns, in this order: id, title, status, type, priority, assignee, points, labels (joined with `;`), sprint, epic, due, created, updated. A cell that starts with `=`, `+`, `-` or `@`, which a spreadsheet would run as a formula, is written after a `'`, so it shows as text. `md` is a report with a table for each status. --static and --format cannot be given together.
 
 | Flag | What it does |
 | --- | --- |
@@ -2447,7 +2534,7 @@ clara export --format md status:done sprint:3 > sprint-3.md
 clara export --format json "type:bug or label:urgent"
 ```
 
-Runs `board.get`, `ticket.list`, `ticket.get`, `insights.flow`, `insights.forecast`, `insights.scorecard`, `insights.work`, `sprint.burndown`, `knowledge.list`, `knowledge.get`, `knowledge.pages`, `knowledge.page`.
+Runs `board.get`, `ticket.list`, `ticket.get`, `program.links_for_ticket`, `insights.flow`, `insights.forecast`, `insights.scorecard`, `insights.work`, `sprint.burndown`, `knowledge.list`, `knowledge.get`, `knowledge.pages`, `knowledge.page`.
 
 ### clara github setup
 
@@ -2605,6 +2692,7 @@ Every error has one of these codes, a message that says what happened, and a hin
 | `INVALID_ID` | `usage` | 2 | The id is not a ticket, sprint or release id. |
 | `INVALID_PATH` | `usage` | 2 | A file path is unsafe or outside the board. |
 | `INVALID_QUERY` | `usage` | 2 | The query could not be parsed. |
+| `LIMIT_EXCEEDED` | `error` | 1 | A bounded result could not fit within the requested size limit. |
 | `UNKNOWN_COMMAND` | `usage` | 2 | No such command or operation. |
 | `CLAIM_HELD` | `refused` | 3 | Someone else holds the ticket. |
 | `CLAIM_DEPENDENCY` | `refused` | 3 | A dependency of the ticket is not done. |

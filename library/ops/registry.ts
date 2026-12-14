@@ -42,6 +42,16 @@ import {
 } from './knowledge.js';
 import { planApply, planDiscard, planEdit, planList, planPropose, planShow } from './plan.js';
 import {
+  programGet,
+  programLinksForTicket,
+  programPreviewImport,
+  programProject,
+  programSave,
+  programViewDelete,
+  programViewList,
+  programViewSave,
+} from './program.js';
+import {
   configGet,
   configSet,
   projectInit,
@@ -53,7 +63,6 @@ import {
   viewSave,
 } from './project.js';
 import { prList, ticketMerged } from './prs.js';
-import { programGet, programPreviewImport, programProject, programSave } from './program.js';
 import { routineList, routineRun } from './routines.js';
 import { runGet, runList, runStop } from './run-reads.js';
 import { runFinish, runStart } from './runs.js';
@@ -113,9 +122,13 @@ export const OPERATIONS: readonly AnyOperation[] = [
   boardGet,
   boardAt,
   programGet,
+  programLinksForTicket,
   programProject,
   programPreviewImport,
   programSave,
+  programViewList,
+  programViewSave,
+  programViewDelete,
   configGet,
   configSet,
   ticketCreate,

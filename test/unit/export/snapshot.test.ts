@@ -9,11 +9,13 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   answerKey,
   INSIGHT_WINDOWS,
+  PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT,
   SNAPSHOT_FORMAT,
   type Snapshot,
   takeSnapshot,
 } from '../../../library/export/snapshot.js';
 import { snapshotJson } from '../../../library/export/static.js';
+import { serializeConfig } from '../../../library/format/config.js';
 import { activityList, activityUndo } from '../../../library/ops/activity.js';
 import { execute } from '../../../library/ops/engine.js';
 import { boardAt } from '../../../library/ops/insights.js';
@@ -36,6 +38,7 @@ import { readSnapshot, snapshotClient, unreadableClient } from '../../../web/cli
 import { CallError, type ClaraClient, type Connection } from '../../../web/client/types.js';
 import { WINDOWS } from '../../../web/views/insights/facts.js';
 import { AGENT, OTHER_AGENT, PERSON, type TestBoard, testBoard } from '../../helpers/board.js';
+import { makeConfig } from '../../helpers/factory.js';
 
 /** Someone reading a public board holds nothing on it, as the page's reader holds nothing. */
 const READER = 'reader';
@@ -116,6 +119,34 @@ describe('the static board', () => {
   let w: Week;
   beforeAll(async () => {
     w = await week();
+  });
+
+  it('does not include saved Program view definitions in a static snapshot', async () => {
+    const board = testBoard();
+    const marker = 'private-program-view-query-marker';
+    await board.storage.commit(
+      [
+        {
+          type: 'write',
+          path: 'program/views/private.json',
+          content: JSON.stringify({ v: 1, name: 'private', query: marker }),
+        },
+      ],
+      'Program view static-export fixture',
+    );
+    const ask = async (name: string, input: Record<string, unknown>) => {
+      const operation = findOperation(name);
+      if (operation === undefined) throw new Error(`unknown operation ${name}`);
+      return (await execute(operation as AnyOperation, board.session, PERSON, input)).value;
+    };
+    const snapshot = await takeSnapshot(ask, {
+      at: board.env.clock.now().toISOString(),
+      clara: 'test',
+      events: await board.events(),
+    });
+    expect(JSON.stringify(snapshot)).not.toContain(marker);
+    expect(snapshotJson(snapshot)).not.toContain(marker);
+    expect((snapshot.board as { views: unknown[] }).views).toEqual([]);
   });
 
   /** What the server answers, asked as someone who holds nothing on the board. */
@@ -242,6 +273,176 @@ describe('the static board', () => {
       answerKey('knowledge.get', { kind: 'playbook', name: 'a' }),
     );
     expect(answerKey('knowledge.list')).toBe('knowledge.list {}');
+  });
+
+  it('captures a Program link answer for every ticket and never writes either source', () => {
+    const answers = w.snapshot.answers;
+    for (const id of Object.values(w.ids)) {
+      expect(answers[answerKey('program.links_for_ticket', { id })]).toHaveProperty('value');
+    }
+    expect(
+      w.snapshot.answers[answerKey('program.links_for_ticket', { id: w.ids.old })],
+    ).toMatchObject({
+      value: { exists: false, items: [], total_matches: 0 },
+    });
+  });
+
+  it('distinguishes an existing empty portfolio from a missing one', async () => {
+    const board = testBoard(
+      {},
+      {
+        files: {
+          'config.json': serializeConfig(makeConfig()),
+          'program/portfolio.json': JSON.stringify({
+            version: 1,
+            items: [],
+            sources: [],
+            relationships: [],
+          }),
+        },
+      },
+    );
+    const id = await board.create('An item with no Program membership');
+    const result = await board.run(
+      findOperation('program.links_for_ticket') as AnyOperation,
+      PERSON,
+      {
+        id,
+      },
+    );
+    expect(result.value).toMatchObject({ exists: true, total_matches: 0, returned: 0, items: [] });
+    expect(board.storage.snapshot()['program/portfolio.json']).toBe(
+      JSON.stringify({ version: 1, items: [], sources: [], relationships: [] }),
+    );
+  });
+
+  it('marks Program answers explicitly when their aggregate snapshot budget is exceeded', async () => {
+    const programCalls: string[] = [];
+    const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
+      if (name === 'board.get') return { tickets: [{ id: 'PAY-1', type: 'task' }], sprints: [] };
+      if (name === 'ticket.list') return { tickets: [{ id: 'PAY-1' }, { id: 'PAY-2' }] };
+      if (name === 'program.links_for_ticket') {
+        programCalls.push(input.id as string);
+        return {
+          payload: 'x'.repeat(PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT),
+          board_version: 'v1',
+          portfolio_file_tag: 'p1',
+        };
+      }
+      if (name === 'knowledge.list') return { notes: [] };
+      if (name === 'knowledge.pages') return { pages: [] };
+      return {};
+    };
+    const snapshot = await takeSnapshot(ask, {
+      at: '2026-12-14T00:00:00Z',
+      clara: 'test',
+      events: [],
+    });
+    for (const id of ['PAY-1', 'PAY-2']) {
+      expect(snapshot.answers[answerKey('program.links_for_ticket', { id })]).toMatchObject({
+        error: { code: 'LIMIT_EXCEEDED' },
+      });
+    }
+    expect(programCalls).toEqual(['PAY-1']);
+  });
+
+  it('records an explicit snapshot-level omitted count when per-ticket limit errors fill the budget', async () => {
+    const tickets = Array.from({ length: 8_000 }, (_, index) => ({ id: `PAY-${index + 1}` }));
+    const ask = async (name: string, _input: Record<string, unknown>): Promise<unknown> => {
+      if (name === 'board.get') return { tickets: [], sprints: [] };
+      if (name === 'ticket.list') return { tickets };
+      if (name === 'program.links_for_ticket') {
+        return { payload: 'x'.repeat(PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT) };
+      }
+      if (name === 'knowledge.list') return { notes: [] };
+      if (name === 'knowledge.pages') return { pages: [] };
+      return {};
+    };
+    const snapshot = await takeSnapshot(ask, {
+      at: '2026-12-14T00:00:00Z',
+      clara: 'test',
+      events: [],
+    });
+    expect(snapshot.programLinksTruncated).toMatchObject({ code: 'LIMIT_EXCEEDED' });
+    expect(snapshot.programLinksTruncated?.omitted_tickets).toBeGreaterThan(0);
+    const programSection = Object.fromEntries(
+      Object.entries(snapshot.answers).filter(([key]) =>
+        key.startsWith('program.links_for_ticket '),
+      ),
+    );
+    expect(
+      new TextEncoder().encode(
+        JSON.stringify({
+          ...programSection,
+          programLinksTruncated: snapshot.programLinksTruncated,
+        }),
+      ).byteLength,
+    ).toBeLessThanOrEqual(PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT);
+  });
+
+  it('refuses to combine successful Program answers observed at different revisions', async () => {
+    const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
+      if (name === 'board.get') return { tickets: [{ id: 'PAY-1', type: 'task' }], sprints: [] };
+      if (name === 'ticket.list') return { tickets: [{ id: 'PAY-1' }, { id: 'PAY-2' }] };
+      if (name === 'program.links_for_ticket')
+        return {
+          board_key: input.id === 'PAY-1' ? 'PAY' : 'PYA',
+          board_version: input.id === 'PAY-1' ? 'v1' : 'v2',
+          portfolio_file_tag: 'p1',
+          observed_at: '2026-12-14T00:00:00Z',
+        };
+      if (name === 'knowledge.list') return { notes: [] };
+      if (name === 'knowledge.pages') return { pages: [] };
+      return {};
+    };
+    const snapshot = await takeSnapshot(ask, {
+      at: '2026-12-14T00:00:00Z',
+      clara: 'test',
+      events: [],
+    });
+    for (const id of ['PAY-1', 'PAY-2']) {
+      expect(snapshot.answers[answerKey('program.links_for_ticket', { id })]).toMatchObject({
+        error: { code: 'CONFLICT' },
+      });
+    }
+  });
+
+  it('explains that a missing Program answer in an older snapshot is not a zero-link result', async () => {
+    const snapshot: Snapshot = {
+      ...w.snapshot,
+      answers: Object.fromEntries(
+        Object.entries(w.snapshot.answers).filter(
+          ([key]) => !key.startsWith('program.links_for_ticket '),
+        ),
+      ),
+    };
+    const error = await snapshotClient(snapshot)
+      .call('program.links_for_ticket', { id: w.ids.map })
+      .catch((caught) => caught);
+    expect(error).toMatchObject({
+      code: 'NOT_FOUND',
+      message: 'Program links were not included in this older static snapshot.',
+    });
+  });
+
+  it('returns a typed limit refusal for a per-ticket answer omitted by the global budget', async () => {
+    const id = w.ids.map;
+    const snapshot: Snapshot = {
+      ...w.snapshot,
+      answers: Object.fromEntries(
+        Object.entries(w.snapshot.answers).filter(
+          ([key]) => key !== answerKey('program.links_for_ticket', { id }),
+        ),
+      ),
+      programLinksTruncated: { code: 'LIMIT_EXCEEDED', omitted_tickets: 7 },
+    };
+    const error = await snapshotClient(snapshot)
+      .call('program.links_for_ticket', { id })
+      .catch((caught) => caught);
+    expect(error).toMatchObject({
+      code: 'LIMIT_EXCEEDED',
+      message: 'Program links for this ticket were omitted from the static snapshot size budget.',
+    });
   });
 
   it('says plainly when it does not hold an answer', async () => {

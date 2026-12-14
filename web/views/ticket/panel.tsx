@@ -11,7 +11,8 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { isRaw } from '../../../library/format/body.js';
-import type { Card, Event, TicketDetail } from '../../client/types.js';
+import type { ProgramLinksForTicket } from '../../../library/program/projection.js';
+import type { CallError, Card, Event, TicketDetail } from '../../client/types.js';
 import { loadMarkdown, Markdown, setTask } from '../../components/markdown.js';
 import { Reply } from '../../components/reply.js';
 import { ReviewActions } from '../../components/review-actions.js';
@@ -32,6 +33,192 @@ import { openInTerminal, Work } from './work.js';
 
 /** A ticket's fields, from its card on the board or, archived, from the ticket itself. */
 export type Front = Card | TicketDetail['ticket'];
+
+function ProgramLinksSection({ id }: { id: string }) {
+  const clara = useClara();
+  const boardVersion = clara.store.board.value?.version ?? '';
+  const staticSnapshot = clara.store.connection.value === 'snapshot';
+  const [refresh, setRefresh] = useState(0);
+  const [reading, setReading] = useState<ProgramLinksForTicket | CallError>();
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setReading(undefined);
+    setLoading(true);
+    void clara.store
+      .read<ProgramLinksForTicket>('program.links_for_ticket', { id })
+      .then((result) => {
+        if (!active) return;
+        setReading(result);
+        setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [clara, id, boardVersion, refresh]);
+
+  const refreshButton = (
+    <Button size="sm" kind="quiet" onClick={() => setRefresh((value) => value + 1)}>
+      Refresh Program links
+    </Button>
+  );
+
+  return (
+    <section
+      class="panel-section"
+      aria-labelledby={`${id}-program-links`}
+      aria-busy={loading}
+      key={id}
+    >
+      <div class="panel-section-head">
+        <h3 class="panel-section-title" id={`${id}-program-links`}>
+          Program links
+        </h3>
+        {staticSnapshot ? null : refreshButton}
+      </div>
+      {staticSnapshot &&
+      reading !== undefined &&
+      !isRefusal(reading) &&
+      reading.items.length > 0 ? (
+        <p class="panel-note">
+          Program item navigation is not included in this static export; open the live board to view
+          the full Program record.
+        </p>
+      ) : null}
+      {loading ? <p role="status">Loading recorded Program links for {id}…</p> : null}
+      {reading !== undefined && isRefusal(reading) ? (
+        <div role="status" class="panel-note">
+          <p>Program links are unavailable: {reading.message}</p>
+          <p>{reading.hint}</p>
+        </div>
+      ) : null}
+      {reading !== undefined && !isRefusal(reading) && !reading.exists ? (
+        <p class="panel-none" role="status">
+          {staticSnapshot ? 'At export time, ' : ''}this board has no Program portfolio file; that
+          does not establish that CityOS has no related work.
+          {staticSnapshot ? ` Read at ${reading.observed_at}; this is not a live lookup.` : ''}
+        </p>
+      ) : null}
+      {reading !== undefined &&
+      !isRefusal(reading) &&
+      reading.exists &&
+      reading.total_matches === 0 ? (
+        <p class="panel-none" role="status">
+          No recorded Program items link to this ticket in this board's portfolio
+          {staticSnapshot
+            ? ` as observed at ${reading.observed_at} (export time, not a live lookup).`
+            : '.'}
+        </p>
+      ) : null}
+      {reading !== undefined && !isRefusal(reading) && reading.items.length > 0 ? (
+        <>
+          <p class="panel-none">
+            {reading.ticket_archived ? 'This ticket is archived. ' : ''}
+            Showing {reading.returned} of {reading.total_matches} recorded links in selected board{' '}
+            {reading.board_key}. Other boards were not searched; this board has no globally bound
+            identity. Read at {reading.observed_at}
+            {staticSnapshot ? ' (export-time observation; this is not live ticket data).' : '.'}
+            {reading.omitted > 0 ? ` ${reading.omitted} additional links are omitted here.` : ''}
+          </p>
+          <ul class="panel-list">
+            {reading.items.map((entry) => (
+              <li key={entry.item_id} class="panel-program-link">
+                {staticSnapshot ? null : (
+                  <Button
+                    size="sm"
+                    kind="quiet"
+                    onClick={() =>
+                      clara.router.go({ view: 'program', params: { programItem: entry.item_id } })
+                    }
+                  >
+                    Open Program item {entry.item_id}
+                  </Button>
+                )}
+                <p>
+                  <strong>Program item:</strong> {entry.item_id}
+                </p>
+                <p>
+                  <strong>Recorded Program title:</strong> {entry.program.title} ·{' '}
+                  {entry.program.kind}
+                </p>
+                {entry.program.parent === null ? null : (
+                  <p>
+                    <strong>Parent:</strong> {entry.program.parent.title} (
+                    {entry.program.parent.item_id})
+                  </p>
+                )}
+                <p>
+                  <strong>Recorded status / health:</strong>{' '}
+                  {entry.program.status_recorded ?? 'Unknown'} /{' '}
+                  {entry.program.health_recorded ?? 'Unknown'}
+                </p>
+                <p>
+                  <strong>Recorded Program owner:</strong>{' '}
+                  {entry.program.owner_recorded ?? 'Unknown'}
+                  {entry.snapshot_diff.includes('owner')
+                    ? staticSnapshot
+                      ? ' (differs from the ticket assignee captured at export time; this mapping is provisional)'
+                      : ' (differs from Clara assignee; this mapping is provisional)'
+                    : ''}
+                </p>
+                <p>
+                  <strong>Program progress:</strong>{' '}
+                  {entry.program.progress.value === null
+                    ? `Unknown (${entry.program.progress.reason})`
+                    : `${entry.program.progress.value}% (rollup for recorded portfolio scope)`}
+                  {' · '}child inventory {entry.program.child_inventory}
+                  {' · '}weight {entry.program.weight ?? 'Unknown'}
+                </p>
+                <p>
+                  <strong>Schedule:</strong> {entry.program.schedule.state}
+                  {entry.program.schedule.start_date
+                    ? ` · starts ${entry.program.schedule.start_date}`
+                    : ''}
+                  {entry.program.schedule.due_date
+                    ? ` · due ${entry.program.schedule.due_date}`
+                    : ''}
+                </p>
+                {entry.snapshot_diff.length > 0 ? (
+                  <p class="panel-note">
+                    Stored Program fields differ from{' '}
+                    {staticSnapshot ? 'the ticket captured at export time' : 'the current ticket'}{' '}
+                    in: {entry.snapshot_diff.join(', ')}. Ticket fields remain authoritative for
+                    this {staticSnapshot ? 'export-time observation' : 'selected-board read'}.
+                  </p>
+                ) : null}
+                {entry.program.sources.length > 0 ? (
+                  <div>
+                    <strong>Recorded source metadata:</strong>
+                    <ul>
+                      {entry.program.sources.map((source) => (
+                        <li key={source.id}>
+                          {source.title} · {source.classification}
+                          {source.revision ? ` · revision ${source.revision}` : ''}
+                          {source.observed_at ? ` · observed ${source.observed_at}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                    {entry.program.sources_omitted > 0 ? (
+                      <p class="panel-none">
+                        {entry.program.sources_omitted} additional source references are omitted.
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+          {reading.omitted > 0 ? (
+            <p class="panel-none">
+              {reading.omitted} recorded links are omitted by the panel limit.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </section>
+  );
+}
 
 /** The newest event this page has seen on a ticket: a comment changes no field, but this. */
 function newestOn(events: readonly Event[], id: string): string {
@@ -560,6 +747,7 @@ export function TicketPanel({ id }: { id: string }) {
           </h3>
           <Links front={front} detail={detail} live={editable} />
         </section>
+        {isAgent(store.me.value) ? null : <ProgramLinksSection key={front.id} id={front.id} />}
         {hasCode(detail?.code) ? (
           <section class="panel-section" aria-labelledby={`${id}-code`}>
             <h3 class="panel-section-title" id={`${id}-code`}>

@@ -24,7 +24,7 @@ interface ProgramMapProps {
     renderedMatches: number;
     contextItems: number;
     omittedMatches: number;
-    omittedContext: number;
+    omittedAncestors: number;
   };
   viewport: Viewport | undefined;
   onViewport(next: Viewport): void;
@@ -105,9 +105,10 @@ export function ProgramMap({
       <p class={css.muted}>
         Showing {coverage.renderedMatches} of {coverage.matchingItems} matching items and{' '}
         {coverage.contextItems} ancestor context items. {coverage.omittedMatches} matches and{' '}
-        {coverage.omittedContext} required ancestors are omitted by the 200-node map limit. The map
-        draws recorded links only when both endpoints are visible; {layout.relationships.length} of{' '}
-        {layout.totalRelationships} recorded relationships are shown, within the 400-link limit.
+        {coverage.omittedAncestors} required ancestor path nodes are omitted by the 200-node map
+        limit. The map draws recorded links only when both endpoints are visible;{' '}
+        {layout.relationships.length} of {layout.totalRelationships} recorded relationships are
+        shown, within the 400-link limit.
       </p>
       {/* biome-ignore lint/a11y/useSemanticElements: An SVG group keeps its interactive nodes available to assistive technology. */}
       <svg
@@ -177,28 +178,12 @@ export function ProgramMap({
         {layout.nodes.map(({ item, x, y }) => {
           const text = progressText(progress[item.id]);
           const title = item.title.length > 25 ? `${item.title.slice(0, 24)}…` : item.title;
+          const progressLabel = text.length > 29 ? `${text.slice(0, 28)}…` : text;
+          const itemId = item.id.length > 28 ? `${item.id.slice(0, 27)}…` : item.id;
           const contextOnly = !matchedIds.has(item.id);
+          const metadata = `${contextOnly ? 'Context · ' : ''}${item.kind} · ${progressLabel}`;
           return (
-            // biome-ignore lint/a11y/useSemanticElements: HTML buttons cannot be nested in an SVG coordinate space.
-            <g
-              key={item.id}
-              role="button"
-              tabIndex={0}
-              aria-label={`${item.title}, ${item.kind}, ${text}${contextOnly ? ', ancestor context only, not a search match' : ''}`}
-              aria-pressed={selected === item.id}
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={() => onSelect(item.id)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  onSelect(item.id);
-                }
-              }}
-              class={css.mapButton}
-            >
-              <title>
-                {item.title} ({item.id}) · {text}
-              </title>
+            <g key={item.id}>
               <rect
                 class={`${css.mapNode} ${selected === item.id ? css.mapSelected : ''}`}
                 x={x}
@@ -207,16 +192,21 @@ export function ProgramMap({
                 height={NODE_HEIGHT}
                 rx="8"
               />
-              <text class={css.mapNodeTitle} x={x + 10} y={y + 24}>
-                {title}
-              </text>
-              <text class={css.mapNodeMeta} x={x + 10} y={y + 45}>
-                {contextOnly ? 'Context · ' : ''}{item.kind} ·{' '}
-                {text.length > 29 ? `${text.slice(0, 28)}…` : text}
-              </text>
-              <text class={css.mapNodeMeta} x={x + 10} y={y + 62}>
-                {item.id.length > 28 ? `${item.id.slice(0, 27)}…` : item.id}
-              </text>
+              <foreignObject x={x} y={y} width={NODE_WIDTH} height={NODE_HEIGHT}>
+                <button
+                  type="button"
+                  class={css.mapButton}
+                  title={`${item.title} (${item.id}) · ${text}`}
+                  aria-label={`${title} ${metadata} ${itemId}${contextOnly ? ' — ancestor context only, not a search match' : ''}. Full title: ${item.title}`}
+                  aria-pressed={selected === item.id}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={() => onSelect(item.id)}
+                >
+                  <span class={css.mapNodeTitle}>{title} </span>
+                  <span class={css.mapNodeMeta}>{metadata} </span>
+                  <span class={css.mapNodeMeta}>{itemId}</span>
+                </button>
+              </foreignObject>
             </g>
           );
         })}

@@ -81,6 +81,130 @@ describe('the HTTP API', () => {
     expect(agent.bugs).toEqual([]);
   });
 
+  it('shows bounded Program metadata for a ticket over REST without broad portfolio reads or writes', async () => {
+    const board = testBoard();
+    const ticketId = await board.create('Program links REST target', {
+      status: 'todo',
+      assignee: 'ada',
+    });
+    await board.run(programSave, PERSON, {
+      program: {
+        version: 1,
+        items: [
+          {
+            id: 'rest-program-link',
+            title: 'Recorded Program title',
+            kind: 'workstream',
+            ticket_id: ticketId,
+            status: 'active',
+            health: 'watch',
+            owner: 'portfolio-owner',
+            progress: 62,
+            child_inventory: 'complete',
+            schedule_state: 'scheduled',
+            start_date: '2026-12-01',
+          },
+          {
+            id: 'another-program-link',
+            title: 'Another Program view',
+            kind: 'task',
+            ticket_id: ticketId,
+          },
+          { id: 'unrelated', title: 'Unrelated record', kind: 'task' },
+        ],
+        sources: [],
+        relationships: [],
+      },
+    });
+    const before = board.storage.snapshot();
+    const server = testServer(board);
+
+    const { status, body } = await server.op('program.links_for_ticket', { id: ticketId });
+
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      value: {
+        ticket_id: ticketId,
+        exists: true,
+        board_key: 'GEN',
+        board_identity_state: 'unbound',
+        total_matches: 2,
+        returned: 2,
+        omitted: 0,
+        items: [
+          {
+            item_id: 'rest-program-link',
+            program: {
+              title: 'Recorded Program title',
+              status_recorded: 'active',
+              health_recorded: 'watch',
+              owner_recorded: 'portfolio-owner',
+              progress: { value: 62, reason: 'known' },
+              schedule: { state: 'scheduled', start_date: '2026-12-01' },
+            },
+            snapshot_diff: ['title', 'status', 'owner'],
+          },
+          { item_id: 'another-program-link' },
+        ],
+      },
+    });
+    expect(JSON.stringify(body)).not.toContain('Unrelated record');
+    expect(board.storage.snapshot()).toEqual(before);
+
+    const agent = testServer(board, { actor: AGENT });
+    const refused = await agent.op('program.links_for_ticket', { id: ticketId });
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.code).toBe('PERSON_ONLY');
+    expect(server.bugs).toEqual([]);
+    expect(agent.bugs).toEqual([]);
+  });
+
+  it('saves and lists a Program view over REST without exposing it to an agent', async () => {
+    const board = testBoard();
+    const server = testServer(board);
+    const before = board.storage.snapshot();
+    const saved = await server.op('program.view.save', {
+      name: 'rest-view',
+      query: 'program.kind:task',
+      expected_tag: null,
+    });
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      ok: true,
+      value: { view: { name: 'rest-view', query: 'program.kind:task' }, unchanged: false },
+    });
+    const listed = await server.op('program.view.list', {});
+    expect(listed.status).toBe(200);
+    expect(listed.body).toMatchObject({
+      ok: true,
+      value: { views: [{ view: { name: 'rest-view', query: 'program.kind:task' } }] },
+    });
+    const view = (listed.body as { value: { views: Array<{ tag: string }> } }).value.views[0];
+    const removed = await server.op('program.view.delete', {
+      name: 'rest-view',
+      expected_tag: view?.tag,
+    });
+    expect(removed.status).toBe(200);
+    expect(removed.body).toMatchObject({ ok: true, value: { deleted: true } });
+    expect(await board.storage.read('program/portfolio.json')).toBeNull();
+    expect(before['program/views/rest-view.json']).toBeUndefined();
+    expect(before['program/portfolio.json']).toBeUndefined();
+
+    const agent = testServer(board, { actor: AGENT });
+    for (const [name, input] of [
+      ['program.view.list', {}],
+      ['program.view.save', { name: 'agent', query: '' }],
+      ['program.view.delete', { name: 'rest-view' }],
+    ] as const) {
+      const refused = await agent.op(name, input);
+      expect(refused.status, name).toBe(403);
+      expect(refused.body.error?.code, name).toBe('PERSON_ONLY');
+    }
+    expect(server.bugs).toEqual([]);
+    expect(agent.bugs).toEqual([]);
+  });
+
   it('says the board is a simulation when `clara demo` serves it', async () => {
     const simulation = 'This is a simulation: scripted agents on a made-up project.';
     const server = testServer(testBoard(), { simulation });

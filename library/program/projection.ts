@@ -6,6 +6,7 @@ import { normalizeTicketId, splitTicketId } from '../model/ids.js';
 import { type Program, programSchema } from './model.js';
 
 export const PROGRAM_PROJECTION_LIMIT = 200;
+export const PROGRAM_LINKS_FOR_TICKET_LIMIT = 20;
 
 const projectedTicketSchema = z.object({
   id: z.string(),
@@ -67,6 +68,67 @@ export const programProjectionSchema = z.object({
 
 export type ProjectedProgramItem = z.infer<typeof projectedProgramItemSchema>;
 export type ProgramProjection = z.infer<typeof programProjectionSchema>;
+
+export const programTicketLinkSchema = z.object({
+  item_id: z.string(),
+  program: z.object({
+    title: z.string(),
+    kind: z.string(),
+    parent: z.object({ item_id: z.string(), title: z.string(), kind: z.string() }).nullable(),
+    status_recorded: z.string().nullable(),
+    health_recorded: z.string().nullable(),
+    owner_recorded: z.string().nullable(),
+    child_inventory: z.enum(['complete', 'incomplete', 'unknown']),
+    weight: z.number().positive().nullable(),
+    progress: z.object({
+      value: z.number().nullable(),
+      reason: z.enum([
+        'known',
+        'incomplete_children',
+        'unknown_children',
+        'missing_progress',
+        'missing_weight',
+        'unknown_descendant',
+      ]),
+      child_count: z.number().int().nonnegative(),
+      total_weight: z.number().nullable(),
+    }),
+    schedule: z.object({
+      state: z.enum(['unknown', 'unscheduled', 'scheduled']),
+      start_date: z.string().nullable(),
+      due_date: z.string().nullable(),
+    }),
+    sources: z.array(
+      z.object({
+        id: z.string(),
+        title: z.string(),
+        owner: z.string().nullable(),
+        revision: z.string().nullable(),
+        observed_at: z.string().nullable(),
+        classification: z.string(),
+      }),
+    ),
+    sources_omitted: z.number().int().nonnegative(),
+  }),
+  snapshot_diff: z.array(z.enum(['title', 'status', 'owner'])),
+});
+
+export const programLinksForTicketSchema = z.object({
+  ticket_id: z.string(),
+  ticket_archived: z.boolean(),
+  exists: z.boolean(),
+  board_key: z.string(),
+  board_identity_state: z.literal('unbound'),
+  board_version: z.string(),
+  portfolio_file_tag: z.string().nullable(),
+  observed_at: z.string(),
+  items: z.array(programTicketLinkSchema),
+  total_matches: z.number().int().nonnegative(),
+  returned: z.number().int().nonnegative(),
+  omitted: z.number().int().nonnegative(),
+});
+
+export type ProgramLinksForTicket = z.infer<typeof programLinksForTicketSchema>;
 
 /** Paths whose tags must be read to check links in the bounded projection. */
 export function programProjectionPaths(program: Program, boardKey: string): string[] {

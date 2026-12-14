@@ -1,4 +1,7 @@
 /** Scoped, bounded portfolio information for ticket context and planning prompts. */
+
+import { CONFIG_PATH } from '../format/paths.js';
+import { normalizeTicketId } from '../model/ids.js';
 import { PROGRAM_PATH, type ProgramItem, parseProgramText } from '../program/model.js';
 import { calculateProgramProgress } from '../program/progress.js';
 import type { Storage } from '../storage/types.js';
@@ -9,7 +12,7 @@ const MAX_SOURCES = 3;
 const MAX_CONTEXT_CHARS = 3_000;
 const UNREADABLE = `The program portfolio could not be read; program context is unavailable. Inspect .clara/${PROGRAM_PATH}.`;
 const CHANGED =
-  'The board changed while program context was read; program context is unavailable. Try again.';
+  'The program portfolio or board changed, or could not be verified while context was read; Program context is unavailable. Try again.';
 
 export interface ProgramTicketContext {
   /** Each entry is untrusted JSON text for one exactly linked ticket and program item. */
@@ -34,21 +37,57 @@ export async function readProgramTicketContext(
   storage: Storage,
   ticketIds: readonly string[],
   expectedVersion: string,
+  boardKey: string,
+  expectedConfigTag: string | undefined,
 ): Promise<ProgramTicketContext> {
   const empty = { entries: [], omitted: 0 };
   if (ticketIds.length === 0) return empty;
+  let file: Awaited<ReturnType<Storage['read']>>;
   try {
     if ((await storage.version()) !== expectedVersion) return { ...empty, warning: CHANGED };
-    const file = await storage.read(PROGRAM_PATH);
-    if ((await storage.version()) !== expectedVersion) return { ...empty, warning: CHANGED };
-    if (file === null) return empty;
-    if (file.content.length > MAX_FILE_CHARS) return { ...empty, warning: UNREADABLE };
+    file = await storage.read(PROGRAM_PATH);
+  } catch {
+    return { ...empty, warning: UNREADABLE };
+  }
+  const finish = async (result: ProgramTicketContext): Promise<ProgramTicketContext> => {
+    try {
+      const [version, current, config] = await Promise.all([
+        storage.version(),
+        storage.read(PROGRAM_PATH),
+        storage.read(CONFIG_PATH),
+      ]);
+      if (
+        expectedConfigTag === undefined ||
+        version !== expectedVersion ||
+        (current?.tag ?? null) !== (file?.tag ?? null) ||
+        config?.tag !== expectedConfigTag
+      ) {
+        return { ...empty, warning: CHANGED };
+      }
+      return result;
+    } catch {
+      return { ...empty, warning: CHANGED };
+    }
+  };
+  if (file === null) return finish(empty);
+  if (file.content.length > MAX_FILE_CHARS) return finish({ ...empty, warning: UNREADABLE });
+  try {
     const program = parseProgramText(file.content);
-    const wanted = new Set(ticketIds);
-    const matched = program.items.filter(
-      (item) => item.ticket_id != null && wanted.has(item.ticket_id),
-    );
-    if (matched.length === 0) return empty;
+    const wanted = new Set(ticketIds.map((id) => normalizeTicketId(id, boardKey)));
+    const canonicalIds = new Map<string, string>();
+    for (const item of program.items) {
+      if (item.ticket_id == null) continue;
+      try {
+        canonicalIds.set(item.id, normalizeTicketId(item.ticket_id, boardKey));
+      } catch {
+        // Malformed and foreign-board references stay unresolved in this board's context.
+      }
+    }
+    const matched = program.items.filter((item) => {
+      const canonicalId = canonicalIds.get(item.id);
+      return canonicalId !== undefined && wanted.has(canonicalId);
+    });
+    if (matched.length === 0) return finish(empty);
     const progress = calculateProgramProgress(program);
     const sources = new Map(program.sources.map((source) => [source.id, source]));
     const children = new Map<string, ProgramItem[]>();
@@ -80,7 +119,7 @@ export async function readProgramTicketContext(
       while (pending.length > 0) {
         const child = pending.pop();
         if (child === undefined) break;
-        if (child.ticket_id !== item.ticket_id) {
+        if (canonicalIds.get(child.id) !== canonicalIds.get(item.id)) {
           scopeComplete = false;
           break;
         }
@@ -88,6 +127,7 @@ export async function readProgramTicketContext(
       }
       const text = JSON.stringify({
         ticket_id: item.ticket_id,
+        ticket_id_canonical: canonicalIds.get(item.id),
         item_id: item.id,
         title: excerpt(item.title, 160),
         kind: excerpt(item.kind, 100),
@@ -104,8 +144,8 @@ export async function readProgramTicketContext(
       size += text.length;
       entries.push(text);
     }
-    return { entries, omitted: matched.length - entries.length };
+    return finish({ entries, omitted: matched.length - entries.length });
   } catch {
-    return { ...empty, warning: UNREADABLE };
+    return finish({ ...empty, warning: UNREADABLE });
   }
 }

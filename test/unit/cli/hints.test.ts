@@ -198,4 +198,22 @@ describe('hints that name a clara command (CLA-11)', () => {
       expect(texts.get(known.file), `${known.file}: ${known.why}`).toContain(known.text);
     }
   });
+
+  it('resolves nested Program view commands without changing existing parent fallbacks', () => {
+    expect(pick(['program', 'view', 'list']).spec?.name).toBe('program view list');
+    expect(pick(['program', 'view', 'save', 'payments', 'program.kind:task'])).toMatchObject({
+      spec: { name: 'program view save' },
+      rest: ['payments', 'program.kind:task'],
+    });
+    expect(pick(['program', 'view'])).toMatchObject({ parent: 'program view', rest: [] });
+    expect(pick(['release', 'GEN-12'])).toMatchObject({
+      spec: { name: 'release' },
+      rest: ['GEN-12'],
+    });
+    expect(pick(['release', 'show', 'GEN-12'])).toMatchObject({
+      spec: { name: 'release show' },
+      rest: ['GEN-12'],
+    });
+    expect(pick(['plan'])).toMatchObject({ spec: { name: 'plan' }, rest: [] });
+  });
 });

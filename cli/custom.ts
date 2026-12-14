@@ -14,6 +14,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { REMOTE } from '../library/conductor/land.js';
 import { fence } from '../library/context/fence.js';
+import { oneLine } from '../library/context/render.js';
 import { closest, fail, isClaraError } from '../library/errors.js';
 import { getSection, HANDOFF_TITLE, parseCriteria } from '../library/format/body.js';
 import { ARCHIVE_DIR, TICKETS_DIR } from '../library/format/paths.js';
@@ -36,6 +37,14 @@ import {
 } from '../library/node/workspace.js';
 import { cutText } from '../library/ops/context.js';
 import { type AnyOperation, findOperation } from '../library/ops/registry.js';
+import { calculateProgramProgress, formatProgramProgress } from '../library/program/progress.js';
+import type { ProgramProjection } from '../library/program/projection.js';
+import {
+  formatProgramQueryUnknown,
+  programQueryError,
+  selectProgramItems,
+} from '../library/program/query.js';
+import { PROGRAM_TABLE_SORT_KEYS, type ProgramTableSortKey } from '../library/program/view.js';
 import { assertRealFolder } from '../library/storage/fs.js';
 import { boardColumns, boardSections } from './board-view.js';
 import { findCommand } from './commands.js';
@@ -760,6 +769,301 @@ const search: Custom = async (context, input) => {
     ...ticketTable(context.printer, result.tickets),
     ...(context.globals.quiet ? [] : [context.printer.paint.dim(plural(result.count, 'ticket'))]),
   ]);
+  return 0;
+};
+
+const PROGRAM_SEARCH_DEFAULT_LIMIT = 50;
+const PROGRAM_SEARCH_MAX_LIMIT = 200;
+
+const programSearch: Custom = async (context, input) => {
+  let query = typeof input.query === 'string' ? input.query : '';
+  const requestedView = typeof input.view === 'string' ? input.view.trim() : '';
+  let selectedView: { name: string; sort?: { key: string; direction: 'asc' | 'desc' } } | undefined;
+  if (requestedView !== '') {
+    if (query.trim() !== '') {
+      throw fail(
+        'INVALID_INPUT',
+        'Choose either a Program query or --view, not both.',
+        'Remove the positional query or --view and retry.',
+      );
+    }
+    const listed = await value<{
+      views: Array<{
+        view: { name: string; query: string; sort?: { key: string; direction: 'asc' | 'desc' } };
+        tag: string;
+      }>;
+      diagnostics: Array<{ file_name: string; state: string; message: string }>;
+    }>(context, 'program.view.list', { name: requestedView });
+    const entry = listed.views.find((candidate) => candidate.view.name === requestedView);
+    if (entry === undefined) {
+      const diagnostic = listed.diagnostics.find(
+        (candidate) => candidate.file_name === `${requestedView}.json`,
+      );
+      if (diagnostic?.state === 'unsupported_version') {
+        throw fail(
+          'UNSUPPORTED_VERSION',
+          diagnostic.message,
+          'Upgrade Clara before using this Program view.',
+        );
+      }
+      if (diagnostic?.state === 'invalid_query') {
+        throw fail(
+          'INVALID_QUERY',
+          diagnostic.message,
+          'Repair the saved Program view before using it.',
+        );
+      }
+      if (diagnostic !== undefined) {
+        throw fail(
+          'PARSE_ERROR',
+          diagnostic.message,
+          'Repair the saved Program view before using it.',
+        );
+      }
+      throw fail(
+        'NOT_FOUND',
+        `There is no readable saved Program view named ${requestedView}.`,
+        'Run `clara program view list` to see available Program presets.',
+      );
+    }
+    query = entry.view.query;
+    selectedView = {
+      name: entry.view.name,
+      ...(entry.view.sort === undefined ? {} : { sort: entry.view.sort }),
+    };
+  }
+  if (query.trim() === '' && selectedView === undefined) {
+    throw fail(
+      'INVALID_QUERY',
+      'Program search needs a nonempty query.',
+      'Add a search term or use `--view <name>` to run a saved Program preset.',
+    );
+  }
+  const queryError = programQueryError(query);
+  if (queryError !== undefined) {
+    throw fail(
+      'INVALID_QUERY',
+      queryError,
+      'Correct the query and try again. Program search uses the field list shown by `clara program search --help`.',
+    );
+  }
+  const limit = input.limit ?? PROGRAM_SEARCH_DEFAULT_LIMIT;
+  if (
+    typeof limit !== 'number' ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > PROGRAM_SEARCH_MAX_LIMIT
+  ) {
+    throw fail(
+      'INVALID_INPUT',
+      `--limit must be a whole number from 1 to ${PROGRAM_SEARCH_MAX_LIMIT}.`,
+      `Choose --limit between 1 and ${PROGRAM_SEARCH_MAX_LIMIT}; the default is ${PROGRAM_SEARCH_DEFAULT_LIMIT}.`,
+    );
+  }
+
+  // One operation supplies both the complete recorded Program and its bounded selected-board
+  // ticket projection, so query results share one observed board/file revision.
+  const projection = await value<ProgramProjection>(context, 'program.project');
+  const selection = selectProgramItems({
+    program: projection.program,
+    projection: projection.items,
+    query,
+  });
+  if (!selection.valid) {
+    // The preflight above should make this unreachable; never use the Web fallback as CLI output.
+    throw fail(
+      'INVALID_QUERY',
+      selection.error ?? 'Program query is invalid.',
+      'Correct the query and retry.',
+    );
+  }
+  const projectionByItem = new Map(projection.items.map((item) => [item.item_id, item]));
+  const progressByItem = calculateProgramProgress(projection.program);
+  const toRow = (item: ProgramProjection['program']['items'][number]) => {
+    const link = projectionByItem.get(item.id);
+    const ticket = link?.ticket;
+    const progress = progressByItem[item.id];
+    return {
+      item_id: item.id,
+      matched_by: (['program', 'ticket'] as const).filter((source) =>
+        selection.matchSources.get(item.id)?.has(source),
+      ),
+      title: ticket === undefined ? item.title : ticket.title,
+      title_source:
+        ticket !== undefined
+          ? 'selected_board_ticket'
+          : item.ticket_id
+            ? 'recorded_snapshot'
+            : 'program_record',
+      kind: item.kind,
+      program_status_recorded: item.status ?? null,
+      program_owner_recorded: item.owner ?? null,
+      progress: {
+        value: progress?.value ?? null,
+        display: formatProgramProgress(progress),
+        reason: progress?.reason ?? 'missing_progress',
+      },
+      progress_recorded: item.progress ?? null,
+      ticket_id: item.ticket_id ?? null,
+      ticket_state: link?.state ?? (item.ticket_id ? 'not_projected' : 'unlinked'),
+      ticket: ticket ?? null,
+      snapshot_diff: link?.snapshot_diff ?? [],
+    };
+  };
+  const knownRows = selection.matches.map(toRow);
+  const unknownItems = projection.program.items.filter((item) => selection.unknownIds.has(item.id));
+  const shownMatches = knownRows.slice(0, limit);
+  const shownUnknown = unknownItems.slice(0, limit).map((item) => ({
+    item_id: item.id,
+    recorded_title: item.title,
+    ticket_id: item.ticket_id ?? null,
+    reasons: selection.unknownReasons.get(item.id) ?? [],
+    reason_text: (selection.unknownReasons.get(item.id) ?? []).map(formatProgramQueryUnknown),
+  }));
+  const output = {
+    query,
+    ...(selectedView === undefined
+      ? {}
+      : {
+          saved_view: {
+            name: selectedView.name,
+            sort: selectedView.sort ?? null,
+            sort_applied: false,
+          },
+        }),
+    board: {
+      key: projection.board_key,
+      identity_state: projection.board_identity_state,
+      version: projection.board_version,
+      portfolio_file_tag: projection.portfolio_file_tag,
+      observed_at: projection.observed_at,
+    },
+    portfolio: {
+      exists: projection.exists,
+      total_items: projection.total_items,
+      projected_items: projection.projected_items,
+      omitted_items: projection.omitted_items,
+      all_recorded_items_projected: projection.all_recorded_items_projected,
+    },
+    results: {
+      known_matches: knownRows.length,
+      displayed_matches: shownMatches.length,
+      omitted_matches: knownRows.length - shownMatches.length,
+      unknown_candidates: unknownItems.length,
+      displayed_unknown: shownUnknown.length,
+      omitted_unknown: unknownItems.length - shownUnknown.length,
+      display_limit: limit,
+    },
+    matches: shownMatches,
+    unknown_items: shownUnknown,
+  };
+
+  if (context.globals.json) {
+    context.json(output);
+    return 0;
+  }
+  const lines = [
+    ...(selectedView === undefined
+      ? []
+      : [
+          `Using saved Program view ${oneLine(selectedView.name)}${selectedView.sort === undefined ? '' : `; stored Table sort ${selectedView.sort.key}:${selectedView.sort.direction} is not applied in CLI output`}.`,
+        ]),
+    `Program search on ${oneLine(projection.board_key)} at board revision ${oneLine(projection.board_version)}; observed ${oneLine(projection.observed_at)}.`,
+    `${knownRows.length} confirmed matches (${shownMatches.length} shown, ${knownRows.length - shownMatches.length} omitted); ${unknownItems.length} unknown candidates (${shownUnknown.length} shown, ${unknownItems.length - shownUnknown.length} omitted).`,
+    `${projection.total_items} recorded items; ${projection.projected_items} included in the ticket projection; ${projection.omitted_items} outside its 200-item bound.`,
+  ];
+  if (!projection.exists) {
+    lines.push('No Program portfolio file exists on this board; the inventory is unknown.');
+  } else if (projection.total_items === 0) {
+    lines.push('The portfolio file has no recorded items; inventory completeness is unknown.');
+  }
+  if (projection.omitted_items > 0) {
+    lines.push(
+      'Program-owned fields searched all loaded records; live ticket facts outside the projection remain unknown.',
+    );
+  }
+  if (knownRows.length === 0 && unknownItems.length > 0) {
+    lines.push(`No confirmed matches; ${unknownItems.length} items could not be evaluated.`);
+  } else if (knownRows.length === 0 && projection.exists && projection.total_items > 0) {
+    lines.push('No recorded items match this Program query.');
+  }
+  for (const row of shownMatches) {
+    const title = `${row.title_source === 'recorded_snapshot' ? 'Recorded snapshot: ' : ''}${oneLine(row.title)}`;
+    const progress = oneLine(row.progress.display);
+    const ticket =
+      row.ticket === null
+        ? row.ticket_id === null
+          ? `Program status ${oneLine(row.program_status_recorded ?? 'unknown')}; owner ${oneLine(row.program_owner_recorded ?? 'unknown')}`
+          : `ticket ${oneLine(row.ticket_state)}; recorded fields are not verified`
+        : `ticket ${oneLine(row.ticket.id)}${row.ticket.archived ? ' [archived]' : ''} ${oneLine(row.ticket.status)}; assignee ${oneLine(row.ticket.assignee ?? 'unassigned')}`;
+    lines.push(
+      `  ${oneLine(row.item_id)} · ${title} · ${oneLine(row.kind)} · ${progress} · ${ticket}`,
+    );
+  }
+  if (shownUnknown.length > 0) {
+    lines.push('Unknown candidates:');
+    for (const row of shownUnknown) {
+      lines.push(
+        `  ${oneLine(row.item_id)} · ${oneLine(row.recorded_title)} · ${row.reason_text.map(oneLine).join('; ')}`,
+      );
+    }
+  }
+  if (context.globals.quiet) {
+    context.out([
+      ...shownMatches.map((row) => oneLine(row.item_id)),
+      ...(unknownItems.length > 0
+        ? [
+            `${unknownItems.length} unknown candidate${unknownItems.length === 1 ? '' : 's'}; see full output for reasons.`,
+          ]
+        : []),
+      ...(knownRows.length > shownMatches.length
+        ? [`${knownRows.length - shownMatches.length} matches omitted by --limit.`]
+        : []),
+    ]);
+  } else {
+    context.out(lines);
+  }
+  return 0;
+};
+
+const programViewSave: Custom = async (context, input) => {
+  const rawSort = typeof input.sort === 'string' ? input.sort.trim() : '';
+  let sort: { key: ProgramTableSortKey; direction: 'asc' | 'desc' } | undefined;
+  if (rawSort !== '') {
+    const match = /^([a-z]+)(?::(asc|desc))?$/.exec(rawSort);
+    const key = match?.[1];
+    const direction = match?.[2] ?? 'asc';
+    if (
+      key === undefined ||
+      !(PROGRAM_TABLE_SORT_KEYS as readonly string[]).includes(key) ||
+      (direction !== 'asc' && direction !== 'desc')
+    ) {
+      throw fail(
+        'INVALID_INPUT',
+        'Use --sort key[:asc|desc] with title, kind, status, progress, owner or ticket.',
+        'For example: `clara program view save payments ticket.status:active --sort progress:desc`.',
+      );
+    }
+    sort = { key: key as ProgramTableSortKey, direction };
+  }
+  const command = findCommand('program view save');
+  if (command === undefined) {
+    throw fail(
+      'INTERNAL',
+      'The Program view command is not registered.',
+      'This is a command registry bug.',
+    );
+  }
+  const result = await context.call(op('program.view.save'), {
+    name: input.name,
+    query: typeof input.query === 'string' ? input.query : '',
+    ...(sort === undefined ? {} : { sort }),
+  });
+  if (context.globals.json) {
+    context.json(result.value);
+    return 0;
+  }
+  context.out(readable(context, command, input, result.value as Value, result.changed));
   return 0;
 };
 
@@ -1549,6 +1853,8 @@ export const CUSTOM: Record<string, Custom> = {
   scorecard,
   resume,
   'release show': releaseShow,
+  'program search': programSearch,
+  'program view save': programViewSave,
   trust,
   verify,
   'notify test': notifyTest,

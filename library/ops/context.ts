@@ -16,7 +16,7 @@ import {
   preamble,
   setSection,
 } from '../format/body.js';
-import { CONVENTIONS_PATH, IDEA_PATH } from '../format/paths.js';
+import { CONFIG_PATH, CONVENTIONS_PATH, IDEA_PATH } from '../format/paths.js';
 import { concerns, effectiveEvents, movedCreations } from '../log/log.js';
 import { branchChangesSchema, DIFF_CHARS } from '../model/changes.js';
 import { landingBranch, landingChanges } from '../model/landing.js';
@@ -340,6 +340,8 @@ export const ticketContext = defineOperation({
       tx.storage,
       [ticket.id],
       tx.board.version,
+      tx.board.config.key,
+      tx.board.tags.get(CONFIG_PATH),
     );
     if (programContext.warning !== undefined) tx.warn(programContext.warning);
     const program = budget.some(

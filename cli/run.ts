@@ -382,39 +382,59 @@ export function pick(words: readonly string[]): {
   parent?: string;
   rest: string[];
 } {
-  const [first, second] = words;
+  const [first] = words;
   if (first === undefined) return { rest: [] };
-  if (PARENTS.includes(first)) {
-    const subs = COMMANDS.filter((command) => command.name.startsWith(`${first} `));
-    const sub = subs.find((command) => command.name === `${first} ${second}`);
-    if (sub !== undefined) return { spec: sub, rest: words.slice(2) };
-    // `release` is also the ticket command `clara release 12`, and `plan` the command
-    // `clara plan`: a word that is no subcommand goes to it when it takes words.
-    const own = findCommand(first);
-    const args = own?.args ?? [];
-    if (own !== undefined && args.length > 0 && second !== undefined && !second.startsWith('-')) {
-      if (!/^[a-z-]+$/.test(second) || closest(second, subs.map(tail)) === undefined) {
-        return { spec: own, rest: words.slice(1) };
-      }
+  const command = COMMANDS.filter((candidate) => {
+    const parts = candidate.name.split(' ');
+    return (
+      parts.length <= words.length &&
+      (parts.length > 1 ||
+        words.length === parts.length ||
+        (candidate.args?.length ?? 0) > 0 ||
+        words[parts.length]?.startsWith('-') === true) &&
+      parts.every((part, index) => part === words[index])
+    );
+  }).sort((left, right) => right.name.split(' ').length - left.name.split(' ').length)[0];
+  if (command !== undefined) {
+    return { spec: command, rest: words.slice(command.name.split(' ').length) };
+  }
+
+  const parent = PARENTS.filter((candidate) => {
+    const parts = candidate.split(' ');
+    return parts.length <= words.length && parts.every((part, index) => part === words[index]);
+  }).sort((left, right) => right.split(' ').length - left.split(' ').length)[0];
+  if (parent !== undefined) {
+    const parentLength = parent.split(' ').length;
+    if (parentLength === words.length) return { parent, rest: [] };
+    const subs = COMMANDS.filter((candidate) => candidate.name.startsWith(`${parent} `));
+    const next = words[parentLength] as string;
+    const own = findCommand(parent);
+    const ownArgs = own?.args ?? [];
+    // A top-level command can also own positional values that look like subcommands (for
+    // example `release <ticket-id>`). Prefer its own command when no nested name is near.
+    if (
+      own !== undefined &&
+      ownArgs.length > 0 &&
+      !next.startsWith('-') &&
+      !/^[a-z-]+$/.test(next)
+    ) {
+      return { spec: own, rest: words.slice(parentLength) };
     }
-    if (second === undefined || second.startsWith('-')) {
-      // With nothing after it, the word runs its own command if that needs no words.
-      if (own !== undefined && args.every((arg) => arg.optional === true)) {
-        return { spec: own, rest: words.slice(1) };
-      }
-      return { parent: first, rest: words.slice(1) };
-    }
-    const near = closest(second, subs.map(tail));
+    const tails = subs.map((candidate) => candidate.name.slice(parent.length + 1));
+    const near = closest(
+      next,
+      tails.map((value) => value.split(' ')[0] as string),
+    );
     throw fail(
       'UNKNOWN_COMMAND',
-      `Unknown command "${first} ${second}".`,
+      `Unknown command "${words.slice(0, parentLength + 1).join(' ')}".`,
       near !== undefined
-        ? `Did you mean \`clara ${first} ${near}\`? Run \`clara ${first} --help\` to see them all.`
-        : `Run \`clara ${first} --help\` to see what it can do.`,
+        ? `Did you mean \`clara ${parent} ${near}\`? Run \`clara ${parent} --help\` to see them all.`
+        : `Run \`clara ${parent} --help\` to see what it can do.`,
     );
   }
-  const spec = findCommand(first);
-  if (spec !== undefined) return { spec, rest: words.slice(1) };
+  const alias = findCommand(first);
+  if (alias !== undefined) return { spec: alias, rest: words.slice(1) };
   if (first.startsWith('-')) {
     throw fail(
       'INVALID_INPUT',
@@ -431,8 +451,6 @@ export function pick(words: readonly string[]): {
       : 'Run `clara --help` to see every command.',
   );
 }
-
-const tail = (command: CommandSpec): string => command.name.split(' ').slice(1).join(' ');
 
 /**
  * Reads the words after a command into its input. `taken` are the global flags already taken

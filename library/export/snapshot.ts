@@ -24,6 +24,17 @@ export const SNAPSHOT_FORMAT = 1;
 /** The windows the insights view offers, in days: each is asked for once (D-132). */
 export const INSIGHT_WINDOWS = [14, 28, 90] as const;
 
+/** The space static snapshots may spend on all ticket-specific Program summaries together. */
+export const PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT = 2_000_000;
+const PROGRAM_LINK_TRUNCATION_RESERVE_BYTES = new TextEncoder().encode(
+  JSON.stringify({
+    programLinksTruncated: {
+      code: 'LIMIT_EXCEEDED',
+      omitted_tickets: Number.MAX_SAFE_INTEGER,
+    },
+  }),
+).byteLength;
+
 /** What one operation answered: its value, or the refusal a person would have seen. */
 export type SnapshotAnswer =
   | { value: unknown }
@@ -43,6 +54,8 @@ export interface Snapshot {
   events: Event[];
   /** By `answerKey`. */
   answers: Record<string, SnapshotAnswer>;
+  /** Program answers omitted when even per-ticket limit refusals could not fit the answer budget. */
+  programLinksTruncated?: { code: 'LIMIT_EXCEEDED'; omitted_tickets: number };
 }
 
 /**
@@ -70,7 +83,10 @@ async function questions(
   const every = (await ask('ticket.list', { query: '', archived: true })) as {
     tickets: { id: string }[];
   };
-  for (const { id } of every.tickets) asked.push(['ticket.get', { id }]);
+  for (const { id } of every.tickets) {
+    asked.push(['ticket.get', { id }]);
+    asked.push(['program.links_for_ticket', { id }]);
+  }
   for (const days of INSIGHT_WINDOWS) {
     asked.push(['insights.flow', { days }]);
     asked.push(['insights.forecast', { history_days: days }]);
@@ -113,12 +129,80 @@ export async function takeSnapshot(
 ): Promise<Snapshot> {
   const board = (await ask('board.get', {})) as BoardShape;
   const answers: Record<string, SnapshotAnswer> = {};
+  const programAnswerKeys: string[] = [];
+  let programAnswerBytes = 0;
+  let programBudgetReached = false;
+  let omittedProgramAnswers = 0;
   const keep = async (name: string, input: Record<string, unknown>) => {
     const key = answerKey(name, input);
     answers[key] ??= await answer(ask, name, input);
     return answers[key];
   };
-  for (const [name, input] of await questions(ask, board)) await keep(name, input);
+  for (const [name, input] of await questions(ask, board)) {
+    if (name !== 'program.links_for_ticket') {
+      await keep(name, input);
+      continue;
+    }
+    const key = answerKey(name, input);
+    const result = programBudgetReached ? undefined : await answer(ask, name, input);
+    const size =
+      result === undefined
+        ? 0
+        : new TextEncoder().encode(JSON.stringify({ [key]: result })).byteLength;
+    const budget = PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT - PROGRAM_LINK_TRUNCATION_RESERVE_BYTES;
+    if (result === undefined || programAnswerBytes + size > budget) {
+      programBudgetReached = true;
+      const refusal: SnapshotAnswer = {
+        error: {
+          code: 'LIMIT_EXCEEDED',
+          message: 'Program links could not be included within this static snapshot size budget.',
+          hint: 'The snapshot did not establish whether these tickets have Program links. Export a smaller ticket set or view the live board.',
+        },
+      };
+      const refusalSize = new TextEncoder().encode(JSON.stringify({ [key]: refusal })).byteLength;
+      if (programAnswerBytes + refusalSize <= budget) {
+        answers[key] = refusal;
+        programAnswerBytes += refusalSize;
+      } else {
+        omittedProgramAnswers += 1;
+      }
+    } else {
+      answers[key] = result;
+      programAnswerBytes += size;
+    }
+    programAnswerKeys.push(key);
+  }
+  const successfulProgramKeys = programAnswerKeys.filter((key) => {
+    const answer = answers[key];
+    return answer !== undefined && 'value' in answer;
+  });
+  const programRevisions = new Set(
+    successfulProgramKeys.map((key) => {
+      const value = answers[key];
+      if (value === undefined || !('value' in value)) return '';
+      const projection = value.value as {
+        board_key?: unknown;
+        board_version?: unknown;
+        portfolio_file_tag?: unknown;
+      };
+      return JSON.stringify([
+        projection.board_key,
+        projection.board_version,
+        projection.portfolio_file_tag,
+      ]);
+    }),
+  );
+  if (programRevisions.size > 1) {
+    for (const key of successfulProgramKeys) {
+      answers[key] = {
+        error: {
+          code: 'CONFLICT',
+          message: 'Program links changed while the static snapshot was being taken.',
+          hint: 'No Program link answers from this export are shown together. Export the board again.',
+        },
+      };
+    }
+  }
   // The docs: each list, then everything on it.
   const notes = await keep('knowledge.list', {});
   if ('value' in notes) {
@@ -141,5 +225,11 @@ export async function takeSnapshot(
     board,
     events: [...parts.events],
     answers,
+    ...(omittedProgramAnswers > 0 && {
+      programLinksTruncated: {
+        code: 'LIMIT_EXCEEDED',
+        omitted_tickets: omittedProgramAnswers,
+      },
+    }),
   };
 }

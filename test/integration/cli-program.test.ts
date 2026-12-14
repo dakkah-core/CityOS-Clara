@@ -163,4 +163,318 @@ describe('the file-backed program through the CLI and MCP', () => {
     expect(legacy).not.toHaveProperty('board_version');
     expect(legacy).not.toHaveProperty('items.0.ticket');
   });
+
+  it('searches one full Program projection with shared match and unknown semantics', async () => {
+    const s = cliSession();
+    await s.ok(['init', '--yes', '--key', 'GEN', '--name', 'Genesis']);
+    await s.ok(['add', 'Canonical search ticket']);
+    const ticketId = /GEN-\d+/.exec(await s.ok(['list', '--json']))?.[0];
+    expect(ticketId).toBeDefined();
+
+    const file = join(s.dir, '.clara', 'program', 'portfolio.json');
+    const ticketFile = join(s.dir, '.clara', 'tickets', `${ticketId}.md`);
+    const items = [
+      {
+        id: 'linked-live',
+        title: 'Old copied ticket title',
+        kind: 'workstream',
+        ticket_id: ticketId,
+        status: 'blocked',
+        owner: 'Old owner',
+        child_inventory: 'unknown',
+      },
+      ...Array.from({ length: 9 }, (_, index) => ({
+        id: `routine-${index + 1}`,
+        title: `Routine item ${index + 1}`,
+        kind: 'task',
+        child_inventory: 'complete',
+        progress: 0,
+      })),
+      {
+        id: 'late-match-one',
+        title: 'Needle in loaded Program data',
+        kind: 'task',
+        child_inventory: 'complete',
+        progress: 0,
+      },
+      ...Array.from({ length: 190 }, (_, index) => ({
+        id: `routine-${index + 11}`,
+        title: `Routine item ${index + 11}`,
+        kind: 'task',
+        child_inventory: 'complete',
+        progress: 0,
+      })),
+      {
+        id: 'linked-unprojected',
+        title: 'Old hidden ticket phrase',
+        kind: 'workstream',
+        ticket_id: 'GEN-9999',
+        child_inventory: 'unknown',
+      },
+      {
+        id: 'late-match-two',
+        title: 'Needle beyond projection prefix',
+        kind: 'task',
+        child_inventory: 'complete',
+        progress: 0,
+      },
+      {
+        id: 'late-program-only',
+        title: 'Program-only tail marker',
+        kind: 'task',
+        child_inventory: 'complete',
+        progress: 0,
+      },
+      {
+        id: 'tail-routine',
+        title: 'Routine tail',
+        kind: 'task',
+        child_inventory: 'complete',
+        progress: 0,
+      },
+    ];
+    const portfolio = { version: 1, items, sources: [], relationships: [] };
+    const portfolioText = JSON.stringify(portfolio, null, 2);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, portfolioText);
+    const ticketText = readFileSync(ticketFile, 'utf8');
+    const projection = JSON.parse(await s.ok(['program', 'project', '--json'])) as {
+      items: { state: string; ticket?: { title: string; status: string } }[];
+      board_version: string;
+      portfolio_file_tag: string;
+    };
+    const live = projection.items[0]?.ticket;
+    expect(projection.items[0]?.state).toBe('resolved_live');
+    expect(live?.title).toBe('Canonical search ticket');
+
+    const liveSearch = JSON.parse(
+      await s.ok(['program', 'search', 'ticket.title:Canonical', '--json']),
+    ) as {
+      board: { version: string; portfolio_file_tag: string; observed_at: string };
+      portfolio: { total_items: number; projected_items: number; omitted_items: number };
+      results: { known_matches: number; unknown_candidates: number };
+      matches: {
+        item_id: string;
+        title: string;
+        matched_by: string[];
+        ticket: { title: string };
+      }[];
+      unknown_items: { item_id: string; reasons: { kind: string; state?: string }[] }[];
+    };
+    expect(liveSearch).toMatchObject({
+      board: {
+        version: projection.board_version,
+        portfolio_file_tag: projection.portfolio_file_tag,
+      },
+      portfolio: { total_items: 205, projected_items: 200, omitted_items: 5 },
+      results: { known_matches: 1, unknown_candidates: 1 },
+      matches: [
+        {
+          item_id: 'linked-live',
+          title: 'Canonical search ticket',
+          matched_by: ['ticket'],
+          ticket: { title: 'Canonical search ticket' },
+        },
+      ],
+    });
+    expect(liveSearch.unknown_items).toEqual([
+      {
+        item_id: 'linked-unprojected',
+        recorded_title: 'Old hidden ticket phrase',
+        ticket_id: 'GEN-9999',
+        reasons: [{ kind: 'ticket', state: 'not_projected' }],
+        reason_text: ['ticket is outside the 200-item projection'],
+      },
+    ]);
+
+    const statusSearch = JSON.parse(
+      await s.ok(['program', 'search', `ticket.status:${live?.status}`, '--json']),
+    ) as {
+      results: { known_matches: number; unknown_candidates: number };
+      matches: { item_id: string }[];
+      unknown_items: { item_id: string; reasons: { kind: string; state?: string }[] }[];
+    };
+    expect(statusSearch.results).toMatchObject({ known_matches: 1, unknown_candidates: 1 });
+    expect(statusSearch.matches.map((item) => item.item_id)).toEqual(['linked-live']);
+    expect(statusSearch.unknown_items).toEqual([
+      {
+        item_id: 'linked-unprojected',
+        recorded_title: 'Old hidden ticket phrase',
+        ticket_id: 'GEN-9999',
+        reasons: [{ kind: 'ticket', state: 'not_projected' }],
+        reason_text: ['ticket is outside the 200-item projection'],
+      },
+    ]);
+
+    const limited = JSON.parse(
+      await s.ok(['program', 'search', 'program.title:Needle', '--limit', '1', '--json']),
+    ) as {
+      results: { known_matches: number; displayed_matches: number; omitted_matches: number };
+      matches: { item_id: string }[];
+    };
+    expect(limited.results).toMatchObject({
+      known_matches: 2,
+      displayed_matches: 1,
+      omitted_matches: 1,
+    });
+    expect(limited.matches.map((item) => item.item_id)).toEqual(['late-match-one']);
+
+    const tail = JSON.parse(
+      await s.ok(['program', 'search', 'program.title:"Program-only tail"', '--json']),
+    ) as { matches: { item_id: string }[]; results: { known_matches: number } };
+    expect(tail.results.known_matches).toBe(1);
+    expect(tail.matches.map((item) => item.item_id)).toEqual(['late-program-only']);
+
+    const unknownFreeText = JSON.parse(
+      await s.ok(['program', 'search', 'hidden phrase', '--json']),
+    ) as { results: { known_matches: number; unknown_candidates: number } };
+    expect(unknownFreeText.results).toMatchObject({ known_matches: 0, unknown_candidates: 1 });
+    expect(await s.ok(['program', 'search', 'hidden phrase'])).toContain(
+      'No confirmed matches; 1 items could not be evaluated.',
+    );
+
+    const agent = await s.clara([
+      '--as',
+      'agent:codex',
+      'program',
+      'search',
+      'program.kind:task',
+      '--json',
+    ]);
+    expect(agent.code).not.toBe(0);
+    expect(`${agent.out}\n${agent.err}`).toMatch(/only.*person|person.*only/i);
+    const empty = await s.clara(['program', 'search']);
+    expect(empty.code).not.toBe(0);
+    expect(`${empty.out}\n${empty.err}`).toMatch(/query/i);
+    const tooLong = await s.clara(['program', 'search', `program.title:${'x'.repeat(2_000)}`]);
+    expect(tooLong.code).not.toBe(0);
+    expect(`${tooLong.out}\n${tooLong.err}`).toContain('limited to 2000 characters');
+
+    expect(readFileSync(file, 'utf8')).toBe(portfolioText);
+    expect(readFileSync(ticketFile, 'utf8')).toBe(ticketText);
+
+    const help = await s.ok(['program', 'search', '--help']);
+    expect(help).toContain('program.progress_recorded');
+    expect(help).toContain('Query text is limited to 2,000 characters');
+  });
+
+  it('saves and applies versioned Program views in CLI without changing ticket views', async () => {
+    const s = cliSession();
+    await s.ok(['init', '--yes', '--key', 'GEN', '--name', 'Genesis']);
+    const portfolioPath = join(s.dir, '.clara', 'program', 'portfolio.json');
+    const legacyViewPath = join(s.dir, '.clara', 'views', 'tickets.json');
+    const savedViewsDir = join(s.dir, '.clara', 'program', 'views');
+    mkdirSync(dirname(portfolioPath), { recursive: true });
+    mkdirSync(dirname(legacyViewPath), { recursive: true });
+    mkdirSync(savedViewsDir, { recursive: true });
+    const portfolioText = `${JSON.stringify(
+      {
+        version: 1,
+        items: [
+          {
+            id: 'linked-unresolved',
+            title: 'Recorded link snapshot',
+            kind: 'task',
+            ticket_id: 'GEN-999',
+            child_inventory: 'unknown',
+          },
+          {
+            id: 'standalone',
+            title: 'Independent work',
+            kind: 'task',
+            child_inventory: 'complete',
+            progress: 0,
+          },
+        ],
+        sources: [],
+        relationships: [],
+      },
+      null,
+      2,
+    )}\n`;
+    const legacyText = '{"name":"tickets","query":"status:todo","layout":"list"}\n';
+    writeFileSync(portfolioPath, portfolioText, 'utf8');
+    writeFileSync(legacyViewPath, legacyText, 'utf8');
+
+    await s.ok([
+      'program',
+      'view',
+      'save',
+      'unresolved-ticket-filter',
+      'ticket.status:todo',
+      '--sort',
+      'title:desc',
+    ]);
+    const listed = JSON.parse(await s.ok(['program', 'view', 'list', '--json'])) as {
+      views: Array<{
+        view: { name: string; query: string; sort?: { key: string; direction: string } };
+      }>;
+      diagnostics: Array<{ file_name: string; state: string }>;
+    };
+    expect(listed.views).toMatchObject([
+      {
+        view: {
+          name: 'unresolved-ticket-filter',
+          query: 'ticket.status:todo',
+          sort: { key: 'title', direction: 'desc' },
+        },
+      },
+    ]);
+    expect(listed.diagnostics).toEqual([]);
+
+    const viaPreset = JSON.parse(
+      await s.ok(['program', 'search', '--view', 'unresolved-ticket-filter', '--json']),
+    ) as {
+      saved_view: { name: string; sort_applied: boolean; sort: { key: string; direction: string } };
+      results: { known_matches: number; unknown_candidates: number };
+      matches: unknown[];
+      unknown_items: Array<{ item_id: string; reasons: unknown[] }>;
+    };
+    const raw = JSON.parse(await s.ok(['program', 'search', 'ticket.status:todo', '--json'])) as {
+      results: { known_matches: number; unknown_candidates: number };
+      matches: unknown[];
+      unknown_items: Array<{ item_id: string; reasons: unknown[] }>;
+    };
+    expect(viaPreset.saved_view).toMatchObject({
+      name: 'unresolved-ticket-filter',
+      sort: { key: 'title', direction: 'desc' },
+      sort_applied: false,
+    });
+    expect(viaPreset.results).toEqual(raw.results);
+    expect(viaPreset.matches).toEqual(raw.matches);
+    expect(viaPreset.unknown_items).toEqual(raw.unknown_items);
+    expect(viaPreset.results).toMatchObject({ known_matches: 0, unknown_candidates: 1 });
+    expect(viaPreset.unknown_items[0]).toMatchObject({
+      item_id: 'linked-unresolved',
+      reasons: [{ kind: 'ticket', state: 'missing' }],
+    });
+
+    const conflict = await s.clara([
+      'program',
+      'search',
+      'program.kind:task',
+      '--view',
+      'unresolved-ticket-filter',
+    ]);
+    expect(conflict.code).not.toBe(0);
+    expect(`${conflict.out}\n${conflict.err}`).toContain('Choose either a Program query or --view');
+    const missing = await s.clara(['program', 'search', '--view', 'no-such-view']);
+    expect(missing.code).not.toBe(0);
+    expect(`${missing.out}\n${missing.err}`).toContain('no readable saved Program view');
+
+    const allPreset = await s.ok(['program', 'view', 'save', 'all-items']);
+    expect(allPreset).toContain('all recorded Program items');
+    const allSearch = JSON.parse(
+      await s.ok(['program', 'search', '--view', 'all-items', '--json']),
+    ) as { results: { known_matches: number } };
+    expect(allSearch.results.known_matches).toBe(2);
+
+    const agent = await s.clara(['--as', 'agent:codex', 'program', 'view', 'list']);
+    expect(agent.code).not.toBe(0);
+    expect(`${agent.out}\n${agent.err}`).toMatch(/only.*person|person.*only/i);
+    await s.ok(['program', 'view', 'delete', 'unresolved-ticket-filter']);
+    expect(readFileSync(portfolioPath, 'utf8')).toBe(portfolioText);
+    expect(readFileSync(legacyViewPath, 'utf8')).toBe(legacyText);
+    expect(readFileSync(join(savedViewsDir, 'all-items.json'), 'utf8')).toContain('"query": ""');
+  });
 });

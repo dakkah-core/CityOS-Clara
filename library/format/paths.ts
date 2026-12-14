@@ -13,6 +13,8 @@ export const ACTIVITY_DIR = 'activity';
 export const PLAYBOOKS_DIR = 'playbooks';
 export const DOCS_DIR = 'docs';
 export const TEMPLATES_DIR = 'templates';
+/** Versioned Program saved views are separate from ticket views in `views/`. */
+export const PROGRAM_VIEWS_DIR = 'program/views';
 export const DECISIONS_DIR = 'docs/decisions';
 /** How the project works: one free Markdown file every context pack opens with. */
 export const CONVENTIONS_PATH = 'docs/conventions.md';
@@ -41,6 +43,11 @@ export function agentPath(name: string): string {
 
 export function viewPath(name: string): string {
   return `${VIEWS_DIR}/${name}.json`;
+}
+
+/** `program/views/payments.json` */
+export function programViewPath(name: string): string {
+  return `${PROGRAM_VIEWS_DIR}/${name}.json`;
 }
 
 /** A ticket template, by its name: `templates/bug.md`. */

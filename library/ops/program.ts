@@ -1,7 +1,15 @@
 /** A program portfolio is a versioned file in Clara's existing board storage. */
 import { z } from 'zod';
 import { fail, isClaraError } from '../errors.js';
-import { CONFIG_PATH } from '../format/paths.js';
+import {
+  archivePath,
+  CONFIG_PATH,
+  PROGRAM_VIEWS_DIR,
+  programViewPath,
+  ticketPath,
+} from '../format/paths.js';
+import { normalizeTicketId } from '../model/ids.js';
+import { slugSchema } from '../model/schemas.js';
 import { assertJsonValue, previewProgramMerge } from '../program/merge.js';
 import {
   PROGRAM_PATH,
@@ -15,17 +23,34 @@ import {
   serializeProgram,
   validateProgram,
 } from '../program/model.js';
+import { calculateProgramProgress } from '../program/progress.js';
 import {
+  PROGRAM_LINKS_FOR_TICKET_LIMIT,
+  programLinksForTicketSchema,
   programProjectionPaths,
   programProjectionSchema,
   projectProgramSnapshot,
 } from '../program/projection.js';
-import type { StorageFile } from '../storage/types.js';
+import { programQueryError } from '../program/query.js';
+import {
+  PROGRAM_VIEW_FILE_LIMIT,
+  PROGRAM_VIEW_LIMIT,
+  type ProgramSavedView,
+  parseProgramView,
+  programTableSortSchema,
+  programViewByteLength,
+  programViewSchema,
+  sameProgramView,
+  serializeProgramView,
+} from '../program/view.js';
+import type { StorageEntry, StorageFile } from '../storage/types.js';
+import { idIn } from './common.js';
 import { defineOperation } from './define.js';
 import type { Transaction } from './tx.js';
 
 /** A missing portfolio is empty and has no claimed complete inventory. */
 const emptyProgram = () => ({ version: 1 as const, items: [], sources: [], relationships: [] });
+const MAX_PROGRAM_FILE_CHARS = 2_000_000;
 
 /** Read current tags for only the paths used by the bounded projection. */
 async function projectionFileTags(
@@ -237,6 +262,519 @@ export const programProject = defineOperation({
       currentFileTags,
       unstablePaths,
     });
+  },
+});
+
+/** Narrow selected-board lookup for the read-only Program section in ticket detail. */
+export const programLinksForTicket = defineOperation({
+  name: 'program.links_for_ticket',
+  title: 'Show Program entries linked to a ticket',
+  description:
+    'Reads a bounded list of exact Program ticket references in the selected Clara board. These are recorded links, not proof of CityOS ownership or cross-board identity.',
+  input: z.strictObject({ id: idIn }),
+  output: programLinksForTicketSchema,
+  callers: ['person'],
+  doors: ['rest', 'sdk'],
+  readOnly: true,
+  async run(tx, input) {
+    const id = tx.ticketId(input.id);
+    const ticket = tx.anyTicket(id);
+    const livePath = ticketPath(ticket.id);
+    const archivedPath = archivePath(ticket.id);
+    const live = tx.board.tickets.has(ticket.id);
+    const archived = tx.board.archived.has(ticket.id);
+    if (
+      tx.board.problems.some(
+        (problem) => problem.path === livePath || problem.path === archivedPath,
+      )
+    ) {
+      throw fail(
+        'PARSE_ERROR',
+        `The selected board has an unreadable live or archived ticket file for ${ticket.id}.`,
+        'Repair the ticket files, reload the board, and read the Program links again.',
+        { ticket: ticket.id },
+      );
+    }
+    if (live === archived) {
+      throw fail(
+        'CONFLICT',
+        `The selected board has an ambiguous live/archive record for ${ticket.id}.`,
+        'Repair the duplicate ticket files, reload the board, and read the Program links again.',
+      );
+    }
+    const targetPaths = [livePath, archivedPath];
+    const snapshotTargetTags = new Map(
+      targetPaths.map((path) => {
+        const tag = tx.board.tags.get(path);
+        const problem = tx.board.problems.some((entry) => entry.path === path);
+        return [path, tag ?? (problem ? undefined : null)] as const;
+      }),
+    );
+    const targetSnapshotTag = snapshotTargetTags.get(archived ? archivedPath : livePath);
+    if (
+      targetSnapshotTag == null ||
+      targetPaths.some((path) => snapshotTargetTags.get(path) === undefined)
+    ) {
+      throw fail(
+        'CONFLICT',
+        'The selected ticket and its live/archive companion paths are not fully available in this board snapshot.',
+        'Reload the board and read the Program links again.',
+      );
+    }
+
+    const [file, firstTargetTags] = await Promise.all([
+      tx.storage.read(PROGRAM_PATH),
+      projectionFileTags(tx, targetPaths),
+    ]);
+    let program: Program;
+    if (file === null) {
+      program = emptyProgram();
+    } else {
+      if (file.content.length > MAX_PROGRAM_FILE_CHARS) {
+        throw fail(
+          'INVALID_INPUT',
+          'The program file is too large to scan safely for ticket links.',
+          `Keep ${PROGRAM_PATH} within ${MAX_PROGRAM_FILE_CHARS} characters and try again.`,
+        );
+      }
+      try {
+        program = parseProgramText(file.content);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Invalid program file.';
+        throw fail(
+          'INVALID_INPUT',
+          `The program file cannot be read: ${detail}`,
+          `Inspect ${PROGRAM_PATH}; Clara has not replaced it.`,
+        );
+      }
+    }
+
+    const matching = program.items.filter((item) => {
+      if (item.ticket_id == null) return false;
+      try {
+        return normalizeTicketId(item.ticket_id, tx.board.config.key) === ticket.id;
+      } catch {
+        return false;
+      }
+    });
+    const byItemId = new Map(program.items.map((item) => [item.id, item]));
+    const bySourceId = new Map(program.sources.map((source) => [source.id, source]));
+    const progress = calculateProgramProgress(program);
+    const items = matching.slice(0, PROGRAM_LINKS_FOR_TICKET_LIMIT).map((item) => {
+      const parent = item.parent_id == null ? undefined : byItemId.get(item.parent_id);
+      const sourceIds = item.source_ids ?? [];
+      const sources = sourceIds.slice(0, 3).flatMap((sourceId) => {
+        const source = bySourceId.get(sourceId);
+        if (source === undefined) return [];
+        return [
+          {
+            id: source.id,
+            title: source.title,
+            owner: source.owner ?? null,
+            revision: source.revision ?? null,
+            observed_at: source.observed_at ?? null,
+            classification: source.classification ?? 'unknown',
+          },
+        ];
+      });
+      const snapshotDiff: Array<'title' | 'status' | 'owner'> = [];
+      if (item.title !== ticket.title) snapshotDiff.push('title');
+      if (item.status !== undefined && item.status !== ticket.status) snapshotDiff.push('status');
+      if (item.owner !== undefined && item.owner !== (ticket.assignee ?? null))
+        snapshotDiff.push('owner');
+      return {
+        item_id: item.id,
+        program: {
+          title: item.title,
+          kind: item.kind,
+          parent:
+            parent === undefined
+              ? null
+              : { item_id: parent.id, title: parent.title, kind: parent.kind },
+          status_recorded: item.status ?? null,
+          health_recorded: item.health ?? null,
+          owner_recorded: item.owner ?? null,
+          child_inventory: item.child_inventory,
+          weight: item.weight ?? null,
+          progress: progress[item.id] ?? {
+            value: null,
+            reason: 'unknown_descendant',
+            child_count: 0,
+            total_weight: null,
+          },
+          schedule: {
+            state: item.schedule_state ?? 'unknown',
+            start_date: item.start_date ?? null,
+            due_date: item.due_date ?? null,
+          },
+          sources,
+          sources_omitted: sourceIds.length - sources.length,
+        },
+        snapshot_diff: snapshotDiff,
+      };
+    });
+
+    const [currentBoardVersion, currentPortfolio, currentConfig, secondTargetTags] =
+      await Promise.all([
+        tx.storage.version(),
+        tx.storage.read(PROGRAM_PATH),
+        tx.storage.read(CONFIG_PATH).catch(() => null),
+        projectionFileTags(tx, [livePath, archivedPath]),
+      ]);
+    const snapshotConfigTag = tx.board.tags.get(CONFIG_PATH);
+    if (
+      currentBoardVersion !== tx.board.version ||
+      (currentPortfolio?.tag ?? null) !== (file?.tag ?? null) ||
+      snapshotConfigTag === undefined ||
+      currentConfig?.tag !== snapshotConfigTag ||
+      targetPaths.some((path) => {
+        const expected = snapshotTargetTags.get(path);
+        const first = firstTargetTags.get(path);
+        const repeated = secondTargetTags.get(path);
+        return (
+          expected === undefined ||
+          first === undefined ||
+          repeated === undefined ||
+          first !== repeated ||
+          first !== expected
+        );
+      })
+    ) {
+      throw fail(
+        'CONFLICT',
+        'The selected board, ticket, or program file changed or could not be verified while Program links were read.',
+        'Refresh the board and read the Program links again.',
+      );
+    }
+
+    const totalMatches = matching.length;
+    return {
+      ticket_id: ticket.id,
+      ticket_archived: archived,
+      exists: file !== null,
+      board_key: tx.board.config.key,
+      board_identity_state: 'unbound' as const,
+      board_version: tx.board.version,
+      portfolio_file_tag: file?.tag ?? null,
+      observed_at: tx.ts,
+      items,
+      total_matches: totalMatches,
+      returned: items.length,
+      omitted: totalMatches - items.length,
+    };
+  },
+});
+
+// -----------------------------------------------------------------------------------------
+// Saved Program views. These files are deliberately outside the legacy ticket `views/`.
+// -----------------------------------------------------------------------------------------
+
+const programViewOut = programViewSchema.extend({
+  extra: z.record(z.string(), z.unknown()).optional(),
+});
+const programViewEntryOut = z.object({ view: programViewOut, tag: z.string() });
+const programViewDiagnosticOut = z.object({
+  file_name: z.string(),
+  tag: z.string().nullable(),
+  state: z.enum([
+    'changed',
+    'invalid',
+    'invalid_query',
+    'too_large',
+    'unavailable',
+    'unsupported_version',
+  ]),
+  message: z.string(),
+});
+const programViewSaveInput = z.strictObject({
+  name: slugSchema,
+  query: z.string().max(2_000),
+  sort: programTableSortSchema.optional(),
+  /** Omit for a command-line upsert; web editors pass the tag they read, including null. */
+  expected_tag: z.string().max(1024).nullable().optional(),
+});
+const programViewDeleteInput = z.strictObject({
+  name: slugSchema,
+  /** Web editors pass their list tag. Omit for a fresh command-line deletion. */
+  expected_tag: z.string().max(1024).nullable().optional(),
+});
+
+type ProgramViewDiagnostic = z.infer<typeof programViewDiagnosticOut>;
+
+function programViewFileName(path: string): string | undefined {
+  const prefix = `${PROGRAM_VIEWS_DIR}/`;
+  if (!path.toLowerCase().startsWith(prefix.toLowerCase())) return undefined;
+  const fileName = path.slice(prefix.length);
+  if (fileName.includes('/') || !fileName.toLowerCase().endsWith('.json')) return undefined;
+  return fileName.slice(0, -'.json'.length);
+}
+
+function programViewErrorState(error: unknown): ProgramViewDiagnostic['state'] {
+  if (isClaraError(error)) {
+    if (error.code === 'UNSUPPORTED_VERSION') return 'unsupported_version';
+    if (error.code === 'INVALID_QUERY') return 'invalid_query';
+    if (error.code === 'LIMIT_EXCEEDED') return 'too_large';
+  }
+  return 'invalid';
+}
+
+function sameExpectedTag(inputTag: string | null | undefined, currentTag: string | null): boolean {
+  return inputTag === undefined || inputTag === currentTag;
+}
+
+function sameProgramViewEntries(
+  first: Array<{ path: string; tag: string }>,
+  second: Array<{ path: string; tag: string }>,
+): boolean {
+  return (
+    first.length === second.length &&
+    first.every((entry, index) => {
+      const current = second[index];
+      return current !== undefined && entry.path === current.path && entry.tag === current.tag;
+    })
+  );
+}
+
+async function programViewEntries(
+  tx: Transaction,
+): Promise<Array<{ path: string; name: string; tag: string }>> {
+  let entries: StorageEntry[];
+  try {
+    entries = await tx.storage.list(PROGRAM_VIEWS_DIR);
+  } catch {
+    throw fail(
+      'STORAGE_ERROR',
+      'Saved Program views could not be listed.',
+      'Check board storage access and retry.',
+    );
+  }
+  return entries
+    .flatMap((entry) => {
+      const name = programViewFileName(entry.path);
+      return name === undefined ? [] : [{ path: entry.path, name, tag: entry.tag }];
+    })
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+async function readProgramView(tx: Transaction, path: string) {
+  try {
+    return await tx.storage.read(path);
+  } catch {
+    throw fail(
+      'STORAGE_ERROR',
+      'A saved Program view could not be read.',
+      'Check board storage access and retry.',
+    );
+  }
+}
+
+function validateSavedProgramQuery(query: string): void {
+  const error = programQueryError(query);
+  if (error !== undefined) {
+    throw fail('INVALID_QUERY', error, 'Correct the Program query before saving it.');
+  }
+}
+
+export const programViewList = defineOperation({
+  name: 'program.view.list',
+  title: 'List saved Program views',
+  description:
+    'Lists up to 100 versioned Program query presets from `program/views/`. Ticket saved views remain separate.',
+  input: z.strictObject({ name: slugSchema.optional() }),
+  output: z.object({
+    views: z.array(programViewEntryOut),
+    diagnostics: z.array(programViewDiagnosticOut),
+    total_files: z.number().int().nonnegative(),
+    checked_files: z.number().int().nonnegative(),
+    omitted_files: z.number().int().nonnegative(),
+    board_version: z.string(),
+    observed_at: z.string(),
+  }),
+  callers: ['person'],
+  doors: ['cli', 'rest', 'sdk'],
+  readOnly: true,
+  async run(tx, input) {
+    const listed = await programViewEntries(tx);
+    const candidates =
+      input.name === undefined
+        ? listed
+        : listed.filter((candidate) => candidate.name === input.name);
+    const checked = candidates.slice(0, PROGRAM_VIEW_LIMIT);
+    const views: Array<{ view: ProgramSavedView; tag: string }> = [];
+    const diagnostics: ProgramViewDiagnostic[] = [];
+    for (const candidate of checked) {
+      let file: StorageFile | null;
+      try {
+        file = await tx.storage.read(candidate.path);
+      } catch {
+        diagnostics.push({
+          file_name: `${candidate.name}.json`,
+          tag: candidate.tag,
+          state: 'unavailable',
+          message: 'This saved Program view could not be checked.',
+        });
+        continue;
+      }
+      if (file === null || file.tag !== candidate.tag) {
+        diagnostics.push({
+          file_name: `${candidate.name}.json`,
+          tag: candidate.tag,
+          state: 'changed',
+          message: 'This saved Program view changed while the list was being read.',
+        });
+        continue;
+      }
+      if (programViewByteLength(file.content) > PROGRAM_VIEW_FILE_LIMIT) {
+        diagnostics.push({
+          file_name: `${candidate.name}.json`,
+          tag: file.tag,
+          state: 'too_large',
+          message: 'This saved Program view exceeds the 32 KiB read limit.',
+        });
+        continue;
+      }
+      try {
+        const view = parseProgramView(file.content, candidate.name);
+        views.push({ view, tag: file.tag });
+      } catch (error) {
+        diagnostics.push({
+          file_name: `${candidate.name}.json`,
+          tag: file.tag,
+          state: programViewErrorState(error),
+          message: error instanceof Error ? error.message : 'This saved Program view is invalid.',
+        });
+      }
+    }
+    const verified = await programViewEntries(tx);
+    const initialScope =
+      input.name === undefined ? listed : listed.filter((entry) => entry.name === input.name);
+    const verifiedScope =
+      input.name === undefined ? verified : verified.filter((entry) => entry.name === input.name);
+    if (!sameProgramViewEntries(initialScope, verifiedScope)) {
+      throw fail(
+        'CONFLICT',
+        'A saved Program view changed while the list was being read.',
+        'List saved Program views again before applying or editing a preset.',
+      );
+    }
+    if ((await tx.storage.version()) !== tx.board.version) {
+      throw fail(
+        'CONFLICT',
+        'The board changed while saved Program views were being listed.',
+        'List saved Program views again.',
+      );
+    }
+    return {
+      views,
+      diagnostics,
+      total_files: candidates.length,
+      checked_files: checked.length,
+      omitted_files: Math.max(0, candidates.length - checked.length),
+      board_version: tx.board.version,
+      observed_at: tx.ts,
+    };
+  },
+});
+
+export const programViewSave = defineOperation({
+  name: 'program.view.save',
+  title: 'Save a Program view',
+  description:
+    'Creates or updates one versioned Program query preset. A supplied file tag fences edits from a stale web list.',
+  input: programViewSaveInput,
+  output: z.object({ view: programViewOut, unchanged: z.boolean() }),
+  callers: ['person'],
+  doors: ['cli', 'rest', 'sdk'],
+  readOnly: false,
+  async run(tx, input) {
+    validateSavedProgramQuery(input.query);
+    const path = programViewPath(input.name);
+    const entries = await programViewEntries(tx);
+    const foldedPath = path.toLowerCase();
+    const collision = entries.find((entry) => entry.path.toLowerCase() === foldedPath);
+    if (collision !== undefined && collision.path !== path) {
+      throw fail(
+        'ALREADY_EXISTS',
+        `A saved Program view file already uses the name ${collision.name}.`,
+        'Use the exact existing name or choose a distinct name.',
+      );
+    }
+    const currentFile = await readProgramView(tx, path);
+    const currentTag = currentFile?.tag ?? null;
+    if (!sameExpectedTag(input.expected_tag, currentTag)) {
+      throw fail(
+        'CONFLICT',
+        'This saved Program view changed after it was opened.',
+        'List views again and reconcile the latest version before saving.',
+      );
+    }
+    if (currentFile === null && entries.length >= PROGRAM_VIEW_LIMIT) {
+      throw fail(
+        'LIMIT_EXCEEDED',
+        `This board already has ${PROGRAM_VIEW_LIMIT} saved Program views.`,
+        'Delete an existing Program view before creating another.',
+      );
+    }
+    let current: ProgramSavedView | undefined;
+    if (currentFile !== null) current = parseProgramView(currentFile.content, input.name);
+    const next: ProgramSavedView = {
+      v: 1,
+      name: input.name,
+      query: input.query,
+      ...(input.sort === undefined ? {} : { sort: input.sort }),
+      ...(current?.extra === undefined ? {} : { extra: current.extra }),
+    };
+    if (current !== undefined && sameProgramView(current, next)) {
+      return { view: current, unchanged: true };
+    }
+    const serialized = serializeProgramView(next);
+    if (programViewByteLength(serialized) > PROGRAM_VIEW_FILE_LIMIT) {
+      throw fail(
+        'LIMIT_EXCEEDED',
+        'This Program view exceeds the 32 KiB file limit.',
+        'Shorten the saved fields.',
+      );
+    }
+    tx.writeFile(path, serialized, currentTag);
+    tx.emit('program_view_saved', { data: { view: input.name } });
+    return { view: next, unchanged: false };
+  },
+});
+
+export const programViewDelete = defineOperation({
+  name: 'program.view.delete',
+  title: 'Delete a Program view',
+  description:
+    'Deletes one saved Program view file. A supplied file tag fences deletion from a stale web list.',
+  input: programViewDeleteInput,
+  output: z.object({ deleted: z.boolean() }),
+  callers: ['person'],
+  doors: ['cli', 'rest', 'sdk'],
+  readOnly: false,
+  async run(tx, input) {
+    const path = programViewPath(input.name);
+    const entries = await programViewEntries(tx);
+    const collision = entries.find((entry) => entry.path.toLowerCase() === path.toLowerCase());
+    if (collision !== undefined && collision.path !== path) {
+      throw fail(
+        'ALREADY_EXISTS',
+        `A saved Program view file uses the name ${collision.name}, with different casing.`,
+        'Use the exact file name before deleting it.',
+      );
+    }
+    const currentFile = await readProgramView(tx, path);
+    const currentTag = currentFile?.tag ?? null;
+    if (!sameExpectedTag(input.expected_tag, currentTag)) {
+      throw fail(
+        'CONFLICT',
+        'This saved Program view changed after it was opened.',
+        'List views again and reconcile the latest version before deleting it.',
+      );
+    }
+    if (currentFile === null) return { deleted: false };
+    tx.writeFile(path, null, currentFile.tag);
+    tx.emit('program_view_deleted', { data: { view: input.name } });
+    return { deleted: true };
   },
 });
 

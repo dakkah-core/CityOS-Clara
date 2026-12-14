@@ -22,6 +22,7 @@ and write it back, and the bytes must not change.
   sprints/S2.md            one file per sprint
   releases/v0.2.0.md       one file per release
   program/portfolio.json   optional file-backed program portfolio
+  program/views/            versioned Program query presets, separate from ticket views
   agents/claude.md         one file per agent profile
   views/my-bugs.json       one file per saved view
   templates/bug.md         one file per ticket template
@@ -53,6 +54,7 @@ and write it back, and the bytes must not change.
 | `sprints/<ID>.md` | yes | `sprint.create`, `sprint.update`, `sprint.start`, `sprint.close` |
 | `releases/<ID>.md` | yes | `release.create`, `release.ship` |
 | `program/portfolio.json` | yes | `program.save` (person only); absent until initialized |
+| `program/views/<name>.json` | yes | `program.view.save` and `program.view.delete` (person only); `program.view.list` reads at most 100 files |
 | `agents/<name>.md` | yes | people, by hand. No operation writes agent profiles. |
 | `views/<name>.json` | yes | `view.save`; `view.delete` removes the file; `project.init` with a template |
 | `templates/<name>.md` | yes | `project.init` with a template; people, by hand. `template.list` reads them and `ticket.create` starts from one. |
@@ -86,9 +88,11 @@ activity/*.jsonl merge=union
 
 - Clara reads only files directly inside each folder, with the right extension: `.md` in
   `tickets/`, `archive/`, `sprints/`, `releases/` and `agents/`, `.json` in `views/`, and
-  `YYYY-MM.jsonl` in `activity/`. Files in sub-folders and files with another name are not
-  part of the board. `attachments/` is not read with the board: an attachment is read only
-  when someone asks for it.
+  `YYYY-MM.jsonl` in `activity/`. The separate `program/views/` namespace is read only by
+  `program.view.list`; its files are not loaded as ticket `View` records or included in
+  `board.get` or the current static snapshot. Files in sub-folders and files with another name
+  are not part of their record collections. `attachments/` is not read with the board: an
+  attachment is read only when someone asks for it.
 - A file's name must match the id or name inside it: `tickets/GEN-12.md` holds `id: GEN-12`,
   and `agents/claude.md` holds `name: claude`. A file whose name does not match is reported as
   a problem and left out.

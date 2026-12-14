@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { isClaraError } from '../../../library/errors.js';
 import type { Ticket } from '../../../library/model/types.js';
-import { programGet, programProject } from '../../../library/ops/program.js';
+import {
+  programGet,
+  programLinksForTicket,
+  programProject,
+  programViewDelete,
+  programViewList,
+  programViewSave,
+} from '../../../library/ops/program.js';
 import { OPERATIONS, operationsFor } from '../../../library/ops/registry.js';
 import { PROMPTS } from '../../../mcp/prompts.js';
 import { guideMarkdown } from '../../../mcp/resources.js';
@@ -65,6 +72,16 @@ describe('the tools', () => {
     expect(operationsFor('mcp')).not.toContain(programProject);
     expect(project?.operations).toContain(programGet);
     expect(project?.operations).not.toContain(programProject);
+    expect(programLinksForTicket.callers).toEqual(['person']);
+    expect(programLinksForTicket.doors).toEqual(['rest', 'sdk']);
+    expect(operationsFor('mcp')).not.toContain(programLinksForTicket);
+    expect(project?.operations).not.toContain(programLinksForTicket);
+    for (const operation of [programViewList, programViewSave, programViewDelete]) {
+      expect(operation.callers).toEqual(['person']);
+      expect(operation.doors).toEqual(['cli', 'rest', 'sdk']);
+      expect(operationsFor('mcp')).not.toContain(operation);
+      expect([...TOOLS, ...RUN_TOOLS].flatMap((tool) => tool.operations)).not.toContain(operation);
+    }
   });
 
   it('read only when every operation they run reads', () => {

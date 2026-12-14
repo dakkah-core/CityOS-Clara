@@ -281,6 +281,16 @@ export {
   planStore,
 } from './ops/plan.js';
 export {
+  programGet,
+  programLinksForTicket,
+  programPreviewImport,
+  programProject,
+  programSave,
+  programViewDelete,
+  programViewList,
+  programViewSave,
+} from './ops/program.js';
+export {
   configGet,
   configSet,
   projectInit,
@@ -292,14 +302,6 @@ export {
   viewSave,
 } from './ops/project.js';
 export { prList, ticketMerged } from './ops/prs.js';
-export { programGet, programPreviewImport, programProject, programSave } from './ops/program.js';
-export {
-  PROGRAM_PROJECTION_LIMIT,
-  programProjectionSchema,
-  projectedProgramItemSchema,
-  type ProgramProjection,
-  type ProjectedProgramItem,
-} from './program/projection.js';
 export type { AnyOperation } from './ops/registry.js';
 export { findOperation, OPERATIONS, operationsFor } from './ops/registry.js';
 export { routineList, routineRun } from './ops/routines.js';
@@ -348,6 +350,31 @@ export {
   ticketRequestChanges,
   verifyRecord,
 } from './ops/workflow.js';
+export {
+  PROGRAM_LINKS_FOR_TICKET_LIMIT,
+  PROGRAM_PROJECTION_LIMIT,
+  type ProgramLinksForTicket,
+  type ProgramProjection,
+  type ProjectedProgramItem,
+  programLinksForTicketSchema,
+  programProjectionSchema,
+  programTicketLinkSchema,
+  projectedProgramItemSchema,
+} from './program/projection.js';
+export {
+  PROGRAM_TABLE_SORT_KEYS,
+  PROGRAM_VIEW_FILE_LIMIT,
+  PROGRAM_VIEW_LIMIT,
+  parseProgramView,
+  programViewSchema,
+  serializeProgramView,
+} from './program/view.js';
+export type {
+  ProgramSavedView,
+  ProgramTableSort,
+  ProgramTableSortDirection,
+  ProgramTableSortKey,
+} from './program/view.js';
 // The query language (docs/QUERY.md).
 export * from './query/index.js';
 export type {

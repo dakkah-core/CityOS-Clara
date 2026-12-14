@@ -30,6 +30,8 @@ PLAN_LIMITS
 PLAN_STATUSES
 PLAYBOOKS_DIR
 PRIORITIES
+PROGRAM_LINKS_FOR_TICKET_LIMIT
+PROGRAM_PROJECTION_LIMIT
 PROJECT_TEMPLATES
 PROJECT_TEMPLATE_NAMES
 QUERY_FIELDS
@@ -179,13 +181,18 @@ planShow
 planStore
 prList
 programGet
+programLinksForTicket
+programLinksForTicketSchema
 programPreviewImport
 programProject
+programProjectionSchema
 programSave
+programTicketLinkSchema
 projectInit
 projectMigrate
 projectShow
 projectStandup
+projectedProgramItemSchema
 releaseCreate
 releaseList
 releasePath

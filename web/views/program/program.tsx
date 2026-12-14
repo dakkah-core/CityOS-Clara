@@ -7,6 +7,7 @@ import type {
   ProgramSource,
 } from '../../../library/program/model.js';
 import { calculateProgramProgress } from '../../../library/program/progress.js';
+import { formatProgramQueryUnknown } from '../../../library/program/query.js';
 import type { CallError, TicketDetail } from '../../client/types.js';
 import { Button, EmptyState, Skeleton } from '../../components/ui.js';
 import { isAgent } from '../../lib/format.js';
@@ -25,13 +26,16 @@ import { hierarchyOf, type ProgramNode, progressText } from './facts.js';
 import { ProgramMap } from './map.js';
 import { MAP_NODE_LIMIT, type Viewport } from './map-facts.js';
 import css from './program.module.css';
-import {
-  hierarchyProgramForSelection,
-  mapItemsForSelection,
-  selectProgramItems,
-} from './query.js';
+import { hierarchyProgramForSelection, mapItemsForSelection, selectProgramItems } from './query.js';
 import { ProgramSchedule } from './schedule.js';
+import { SavedProgramViews } from './saved-views.js';
 import { dateMillis } from './schedule-facts.js';
+import {
+  nextProgramTableSort,
+  type ProgramTableSortKey,
+  parseProgramTableSort,
+  sortProgramTableItems,
+} from './table-sort.js';
 import { type ProgramImportReview, ProgramTransfer, transferFor } from './transfer.js';
 
 type ProgressMap = ReturnType<typeof calculateProgramProgress>;
@@ -97,6 +101,7 @@ function TreeNode({
   toggle,
   path,
   matchedIds,
+  autoExpandedIds,
 }: {
   node: ProgramNode;
   selected: string | undefined;
@@ -106,15 +111,19 @@ function TreeNode({
   toggle(id: string): void;
   path: ReadonlySet<string>;
   matchedIds: ReadonlySet<string>;
+  autoExpandedIds: ReadonlySet<string>;
 }) {
   const { item, children } = node;
   if (path.has(item.id)) return <li>Hierarchy cycle at {item.id}; inspect the source.</li>;
   const next = new Set(path).add(item.id);
-  const open = expanded.has(item.id);
+  const searchExpanded = autoExpandedIds.has(item.id);
+  const open = expanded.has(item.id) || searchExpanded;
   return (
     <li>
       <div class={css.row}>
-        {children.length > 0 ? (
+        {children.length > 0 && searchExpanded ? (
+          <span class={css.muted}>Search path open</span>
+        ) : children.length > 0 ? (
           <Button
             size="sm"
             kind="quiet"
@@ -132,8 +141,8 @@ function TreeNode({
           aria-pressed={selected === item.id}
           onClick={() => onSelect(item.id)}
         >
-          {matchedIds.has(item.id) ? '' : 'Ancestor context · '}{item.title} ·{' '}
-          {progressText(progress[item.id])}
+          {matchedIds.has(item.id) ? '' : 'Ancestor context · '}
+          {item.title} · {progressText(progress[item.id])}
         </Button>
       </div>
       {open && children.length > 0 ? (
@@ -149,6 +158,7 @@ function TreeNode({
               toggle={toggle}
               path={next}
               matchedIds={matchedIds}
+              autoExpandedIds={autoExpandedIds}
             />
           ))}
         </ul>
@@ -305,6 +315,21 @@ function Workspace({
   const clara = useClara();
   const route = clara.router.route.value;
   const query = route.params.q ?? '';
+  const parsedTableSort = parseProgramTableSort(
+    route.params.programSort,
+    route.params.programSortDir,
+  );
+  const tableSort = parsedTableSort.sort;
+  useEffect(() => {
+    if (parsedTableSort.invalid) {
+      clara.router.setParams({ programSort: '', programSortDir: '' });
+    }
+  }, [
+    clara.router,
+    route.params.programSort,
+    route.params.programSortDir,
+    parsedTableSort.invalid,
+  ]);
   const program = reading.program;
   const projectionByItem = useMemo(
     () => new Map(reading.items.map((item) => [item.item_id, item])),
@@ -327,6 +352,16 @@ function Workspace({
     () => selectProgramItems({ program, projection: reading.items, query }),
     [program, reading.items, query],
   );
+  const autoExpandedIds =
+    !selection.valid || query.trim() === '' ? new Set<string>() : selection.ancestorIds;
+  const unknownItems = useMemo(
+    () => program.items.filter((entry) => selection.unknownIds.has(entry.id)),
+    [program.items, selection.unknownIds],
+  );
+  const unknownCount = selection.unknownIds.size;
+  const unknownNoun = unknownCount === 1 ? 'item' : 'items';
+  const unknownMatchText =
+    unknownCount === 1 ? 'and is not counted as a match.' : 'and are not counted as matches.';
   const mapSelection = useMemo(
     () => mapItemsForSelection(displayProgram, selection, MAP_NODE_LIMIT),
     [displayProgram, selection],
@@ -348,6 +383,12 @@ function Workspace({
   );
   const omittedScheduleRelationships =
     displayProgram.relationships.length - matchingDisplayProgram.relationships.length;
+  const matchingProgramFactItems = [...selection.matchSources.values()].filter((sources) =>
+    sources.has('program'),
+  ).length;
+  const matchingTicketFactItems = [...selection.matchSources.values()].filter((sources) =>
+    sources.has('ticket'),
+  ).length;
   const boardStoreVersion = clara.store.board.value?.version ?? '';
   const projectionFresh = fresh && reading.board_version === boardStoreVersion;
   const writable = canChange(clara) && !isAgent(clara.store.me.value);
@@ -357,7 +398,11 @@ function Workspace({
   const heading = useRef<HTMLHeadingElement>(null);
   const editorInput = useRef<HTMLInputElement>(null);
   const [focusEditor, setFocusEditor] = useState(false);
-  const [selected, setSelected] = useState<string>();
+  const requestedProgramItem = route.params.programItem;
+  const selected = program.items.find((entry) => entry.id === requestedProgramItem)?.id;
+  const selectItem = (id: string | undefined) => {
+    clara.router.setParams({ programItem: id ?? '' });
+  };
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const draftStore = programDraftsFor(clara.ui);
   const { draft, sourceDraft, relationshipDraft, saving, error } = draftStore.value;
@@ -430,10 +475,49 @@ function Workspace({
     draft.ticket.trim() !== originalTicketId &&
     draft.resolvedTicketId !== draft.ticket.trim();
   const roots = useMemo(() => hierarchyOf(hierarchyProgram), [hierarchyProgram]);
+  const allRoots = useMemo(() => hierarchyOf(displayProgram), [displayProgram]);
   const progress = useMemo(() => calculateProgramProgress(program), [program]);
+  const tableItems = useMemo(
+    () =>
+      sortProgramTableItems(matchingDisplayProgram.items, projectionByItem, progress, tableSort),
+    [
+      matchingDisplayProgram.items,
+      projectionByItem,
+      progress,
+      tableSort?.key,
+      tableSort?.direction,
+    ],
+  );
   const item = program.items.find((entry) => entry.id === selected);
   const displayedItem = displayProgram.items.find((entry) => entry.id === selected);
   const itemProjection = item === undefined ? undefined : projectionByItem.get(item.id);
+  const tableColumn = (key: ProgramTableSortKey, label: string) => {
+    const active = tableSort?.key === key;
+    const direction = active ? tableSort.direction : undefined;
+    return (
+      <th
+        scope="col"
+        aria-sort={
+          direction === undefined ? undefined : direction === 'asc' ? 'ascending' : 'descending'
+        }
+      >
+        <Button
+          size="sm"
+          kind="quiet"
+          aria-label={`Sort by ${label}${direction === undefined ? '' : `, currently ${direction === 'asc' ? 'ascending' : 'descending'}`}`}
+          onClick={() => {
+            const next = nextProgramTableSort(tableSort, key);
+            clara.router.setParams({ programSort: next.key, programSortDir: next.direction });
+          }}
+        >
+          {label}{' '}
+          <span aria-hidden="true">
+            {direction === undefined ? '↕' : direction === 'asc' ? '↑' : '↓'}
+          </span>
+        </Button>
+      </th>
+    );
+  };
   const selectedSources = (item?.source_ids ?? []).map((id) =>
     program.sources.find((source) => source.id === id),
   );
@@ -591,7 +675,7 @@ function Workspace({
       return;
     }
     setDraft(undefined);
-    setSelected(id);
+    selectItem(id);
     heading.current?.focus();
     refresh();
   };
@@ -726,8 +810,8 @@ function Workspace({
       ) : null}
       {program.items.length > 0 ? (
         <p class={css.summary}>
-          {program.items.length} recorded items · {roots.length} top-level entries · Overall scope
-          completeness is not established.
+          {program.items.length} recorded items · {allRoots.length} top-level entries · Overall
+          scope completeness is not established.
         </p>
       ) : null}
       <p class={css.muted}>
@@ -759,26 +843,63 @@ function Workspace({
           Clear search
         </Button>
         <p id="program-search-help" class={css.muted}>
-          Terms are combined with AND. Use explicit fields such as program.status,
-          program.owner, program.source, ticket.status or ticket.assignee; quote phrases with
-          spaces. Search covers all recorded items, including items beyond the map and ticket
-          projection limits. Ticket fields are searchable only when resolved in this selected board.
-          Filtering never changes the full-program progress rollup.
+          Terms are combined with AND. Use fields such as program.status, program.owner,
+          program.source, program.progress, program.progress_recorded, ticket.status or
+          ticket.assignee; quote phrases with spaces. Program progress is the effective full-scope
+          rollup shown in the views; progress_recorded searches only the stored input. Program
+          fields apply to Program-owned facts; linked title/status/owner snapshots are not treated
+          as live facts. Search covers all recorded items, including items beyond view and ticket
+          projection limits. Ticket fields and text are searchable only when resolved in this
+          selected board; otherwise they remain unknown. Unknown progress includes its reason.
+          Filtering never changes the full-program progress denominator.
         </p>
       </div>
-      {query.trim() === '' ? null : (
-        <p id="program-search-result" class={selection.valid ? css.summary : css.error} role="status">
-          {selection.valid
-            ? `${selection.matches.length} matching items among ${program.items.length} recorded items.`
+      <p id="program-search-result" class={selection.valid ? css.summary : css.error} role="status">
+        {query.trim() === ''
+          ? `Showing all ${program.items.length} recorded items.`
+          : selection.valid
+            ? `${selection.matches.length} matching items among ${program.items.length} recorded items. ${matchingProgramFactItems} results match Program fields; ${matchingTicketFactItems} match checked Clara ticket fields (counts can overlap).`
             : `Search was not applied; showing all ${program.items.length} recorded items. ${selection.error}`}{' '}
-          {selection.unknownIds.size > 0
-            ? `${selection.unknownIds.size} linked items could not be evaluated for a requested ticket field and are not counted as matches.`
-            : null}{' '}
-          {selection.contextIds.size > 0
-            ? `${selection.contextIds.size} primary ancestors may appear as context in Map and Hierarchy; they are not extra matches.`
-            : null}
-        </p>
-      )}
+        {selection.unknownIds.size > 0
+          ? `${unknownCount} ${unknownNoun} could not be evaluated for requested ticket text, ticket fields or Program progress ${unknownMatchText}`
+          : null}{' '}
+        {selection.contextIds.size > 0
+          ? `${selection.contextIds.size} primary ancestors may appear as context in Map and Hierarchy; they are not extra matches.`
+          : null}
+      </p>
+      <SavedProgramViews query={query} sort={tableSort} />
+      {selection.unknownIds.size > 0 ? (
+        <details class={css.panel}>
+          <summary>
+            {unknownCount} {unknownNoun} could not be evaluated
+          </summary>
+          <p class={css.muted}>
+            These records may match the requested ticket text, ticket fields or Program progress.
+            Reasons distinguish unresolved selected-board links from unknown Program calculations.
+          </p>
+          <ul>
+            {unknownItems.slice(0, 200).map((entry) => (
+              <li key={entry.id}>
+                <Button size="sm" kind="quiet" onClick={() => selectItem(entry.id)}>
+                  {entry.ticket_id == null ? entry.id : `${entry.id} · ${entry.ticket_id}`}
+                </Button>
+                {(selection.unknownReasons.get(entry.id) ?? []).map((reason, index) => (
+                  <span key={`${entry.id}-${index}`} class={css.muted}>
+                    {' '}
+                    · {formatProgramQueryUnknown(reason)}
+                  </span>
+                ))}
+              </li>
+            ))}
+          </ul>
+          {unknownItems.length > 200 ? (
+            <p class={css.muted}>
+              Showing 200 of {unknownItems.length} items that could not be evaluated; the remainder
+              are not listed here.
+            </p>
+          ) : null}
+        </details>
+      ) : null}
       <nav class={css.views} aria-label="Program views">
         <Button size="sm" aria-pressed={view === 'map'} onClick={() => setView('map')}>
           Map
@@ -806,11 +927,23 @@ function Workspace({
                   : 'Program table'
           }
         >
-          {view === 'map' ? (
+          {query.trim() !== '' && selection.valid && selection.matches.length === 0 ? (
+            <EmptyState
+              title={
+                selection.unknownIds.size > 0
+                  ? 'No confirmed matches.'
+                  : 'No items match this Program search.'
+              }
+            >
+              {selection.unknownIds.size > 0
+                ? `${unknownCount} ${unknownCount === 1 ? 'item could' : 'items could'} match, but requested ticket text, ticket fields or Program progress could not be checked. ${unknownCount === 1 ? 'It is' : 'They are'} listed above.`
+                : 'Clear the search to show all recorded items.'}
+            </EmptyState>
+          ) : view === 'map' ? (
             <ProgramMap
               program={mapSelection.program}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={selectItem}
               progress={progress}
               matchedIds={selection.matchIds}
               coverage={{
@@ -818,7 +951,7 @@ function Workspace({
                 renderedMatches: mapSelection.renderedMatches,
                 contextItems: mapSelection.context,
                 omittedMatches: selection.matches.length - mapSelection.renderedMatches,
-                omittedContext: Math.max(0, selection.contextIds.size - mapSelection.context),
+                omittedAncestors: mapSelection.omittedAncestors,
               }}
               viewport={mapViewport}
               onViewport={setMapViewport}
@@ -827,7 +960,7 @@ function Workspace({
             <ProgramSchedule
               program={matchingDisplayProgram}
               selected={selected}
-              onSelect={setSelected}
+              onSelect={selectItem}
               omittedRelationships={omittedScheduleRelationships}
             />
           ) : view === 'hierarchy' ? (
@@ -837,63 +970,90 @@ function Workspace({
                   key={node.item.id}
                   node={node}
                   selected={selected}
-                  onSelect={setSelected}
+                  onSelect={selectItem}
                   progress={progress}
                   expanded={expanded}
                   toggle={toggle}
                   path={new Set()}
                   matchedIds={selection.matchIds}
+                  autoExpandedIds={autoExpandedIds}
                 />
               ))}
             </ul>
           ) : (
             <table class={css.table}>
+              <caption class={css.muted}>
+                Flat list of matching Program items. Sorting affects this table only; hierarchy is
+                available in Map and Hierarchy. When a linked ticket cannot be checked, its title,
+                status and owner are recorded portfolio snapshots, not live Clara values.
+              </caption>
               <thead>
                 <tr>
-                  <th scope="col">Item</th>
-                  <th scope="col">Kind</th>
-                  <th scope="col">Status / ticket status</th>
-                  <th scope="col">Progress</th>
-                  <th scope="col">Owner / ticket assignee</th>
-                  <th scope="col">Clara ticket</th>
+                  {tableColumn('title', 'Item')}
+                  {tableColumn('kind', 'Kind')}
+                  {tableColumn('status', 'Program status / Clara status')}
+                  {tableColumn('progress', 'Progress')}
+                  {tableColumn('owner', 'Program owner / Clara assignee')}
+                  {tableColumn('ticket', 'Clara ticket')}
                 </tr>
               </thead>
               <tbody>
-                {matchingDisplayProgram.items.map((entry) => (
-                  <tr key={entry.id}>
-                    <td>
-                      <Button
-                        size="sm"
-                        kind="quiet"
-                        aria-pressed={selected === entry.id}
-                        onClick={() => setSelected(entry.id)}
-                      >
-                        {entry.title}
-                      </Button>
-                    </td>
-                    <td>{entry.kind}</td>
-                    <td>{entry.status ?? 'Unknown'}</td>
-                    <td>{progressText(progress[entry.id])}</td>
-                    <td>{entry.owner ?? 'Unknown'}</td>
-                    <td>{projectionText(projectionByItem.get(entry.id))}</td>
-                  </tr>
-                ))}
+                {tableItems.map((entry) => {
+                  const projection = projectionByItem.get(entry.id);
+                  const unresolved = entry.ticket_id != null && projection?.ticket === undefined;
+                  const status =
+                    unresolved && entry.status != null
+                      ? `Recorded snapshot: ${entry.status}`
+                      : (entry.status ?? 'Unknown');
+                  const owner =
+                    unresolved && entry.owner != null
+                      ? `Recorded snapshot: ${entry.owner}`
+                      : (entry.owner ?? 'Unknown');
+                  return (
+                    <tr key={entry.id}>
+                      <td>
+                        <Button
+                          size="sm"
+                          kind="quiet"
+                          aria-pressed={selected === entry.id}
+                          onClick={() => selectItem(entry.id)}
+                        >
+                          {entry.title}
+                        </Button>
+                      </td>
+                      <td>{entry.kind}</td>
+                      <td>{status}</td>
+                      <td>{progressText(progress[entry.id])}</td>
+                      <td>{owner}</td>
+                      <td>{projectionText(projection)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
         </section>
         <aside class={css.detail} aria-label="Work item details">
           {item === undefined ? (
-            <EmptyState title="Select an item.">
-              Its recorded details and relationships will appear here.
-            </EmptyState>
+            requestedProgramItem === undefined ? (
+              <EmptyState title="Select an item.">
+                Its recorded details and relationships will appear here.
+              </EmptyState>
+            ) : (
+              <div role="status" class={css.panel}>
+                <p>The linked Program item is not present in the current portfolio.</p>
+                <Button size="sm" kind="quiet" onClick={() => selectItem(undefined)}>
+                  Clear item selection
+                </Button>
+              </div>
+            )
           ) : (
             <>
               {query.trim() !== '' && !selection.matchIds.has(item.id) ? (
                 <p class={css.summary} role="status">
-                  This selected item is outside the current search{selection.contextIds.has(item.id)
-                    ? ' and is shown only as ancestor context in the hierarchy or map'
-                    : ''}.{' '}
+                  {selection.unknownIds.has(item.id)
+                    ? 'This selected item could not be evaluated for the current Program search; requested ticket text, ticket fields or Program progress are unknown.'
+                    : `This selected item is outside the current search${selection.contextIds.has(item.id) ? ' and is shown only as ancestor context in the hierarchy or map' : ''}.`}{' '}
                   <Button size="sm" kind="quiet" onClick={() => clara.router.setParams({ q: '' })}>
                     Clear search
                   </Button>
@@ -1012,7 +1172,7 @@ function Workspace({
                     return (
                       <li key={relation.id}>
                         {relation.from_id === item.id ? '→' : '←'} {relation.kind}:{' '}
-                        <Button size="sm" kind="quiet" onClick={() => setSelected(target)}>
+                        <Button size="sm" kind="quiet" onClick={() => selectItem(target)}>
                           {displayProgram.items.find((entry) => entry.id === target)?.title ??
                             target}
                         </Button>

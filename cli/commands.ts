@@ -627,6 +627,68 @@ export const COMMANDS: readonly CommandSpec[] = [
     examples: ['clara program project', 'clara program project --json'],
   },
   {
+    name: 'program search',
+    group: 'Flow',
+    summary: 'Search Program records and checked selected-board ticket facts',
+    description:
+      'Uses the same Program fields and unknown-result rules as the Program view. Terms are ANDed; quote phrases. Fields: program.id, program.title, program.kind, program.status, program.health, program.owner, program.progress, program.progress_recorded, program.schedule, program.source, program.relationship, ticket.id, ticket.title, ticket.type, ticket.status, ticket.priority and ticket.assignee. program.progress is the effective full-scope rollup; program.progress_recorded is the saved input. Program facts search all loaded records; current ticket facts are checked only in the bounded selected-board projection, with unresolved candidates reported as unknown. Query text is limited to 2,000 characters. This person-only command is separate from clara program, clara program project and ticket saved views. Use --view to run a saved Program preset; a positional query and --view cannot be combined. Results keep portfolio order; preset Table sorting is not applied by CLI. --limit bounds displayed matches and unknown candidates separately.',
+    uses: ['program.project'],
+    args: [{ key: 'query', rest: true, optional: true }],
+    flags: [
+      { key: 'view', kind: 'text', description: 'Run the query stored in a saved Program view.' },
+      {
+        key: 'limit',
+        kind: 'integer',
+        description: 'Matches and unknown candidates to show (default 50, maximum 200).',
+      },
+    ],
+    examples: [
+      'clara program search program.status:active',
+      'clara program search ticket.status:in_progress --limit 25',
+      'clara program search "payment readiness" --json',
+      'clara program search --view payments-ready --json',
+    ],
+  },
+  {
+    name: 'program view list',
+    group: 'Views',
+    op: 'program.view.list',
+    summary: 'List saved Program query presets',
+    description:
+      'Lists up to 100 versioned Program views from this board. These are separate from ticket views and are not included in static exports.',
+    examples: ['clara program view list', 'clara program view list --json'],
+  },
+  {
+    name: 'program view save',
+    group: 'Views',
+    summary: 'Save the current Program query as a named preset',
+    description:
+      'Saves a Program query and optional Table sort in a versioned file separate from ticket saved views. An empty query means all recorded Program items. Use --sort key[:asc|desc] to save a Table sort; no query results or ticket facts are saved. This person-only preset is reevaluated on the current Program projection when applied in the Web view.',
+    uses: ['program.view.save'],
+    args: [{ key: 'name' }, { key: 'query', rest: true, optional: true }],
+    flags: [
+      {
+        key: 'sort',
+        kind: 'text',
+        description:
+          'Optional Table sort: title, kind, status, progress, owner or ticket, with :asc or :desc.',
+      },
+    ],
+    examples: [
+      'clara program view save active program.status:active',
+      'clara program view save payments ticket.status:in_progress --sort progress:desc',
+      'clara program view save by-title --sort title',
+    ],
+  },
+  {
+    name: 'program view delete',
+    group: 'Views',
+    op: 'program.view.delete',
+    summary: 'Delete a saved Program preset',
+    args: [{ key: 'name' }],
+    examples: ['clara program view delete payments'],
+  },
+  {
     name: 'serve',
     group: 'Flow',
     summary: 'Open the board in a browser, from this machine only',
@@ -1541,11 +1603,12 @@ export const COMMANDS: readonly CommandSpec[] = [
     group: 'Git',
     summary: 'Write the board as a read-only website, or its tickets as JSON, CSV or Markdown',
     description:
-      "With --static, writes a website of the board into a folder of the repository: Clara's web app, with a snapshot of the board written into its page. It shows the board, backlog, sprint, graph, activity, docs and insights as they stand now, with filters, ticket timelines and the replay, and nothing on it can be changed. The page asks nothing of the network and carries its own content security policy, so any static host can serve the folder as it is. It names the commit the board was at when the board is committed, and says when it is not. Only what the repository holds goes on the page, never what .clara/.local keeps on this machine, such as runs, plans and undo history. The folder must be new or empty, or hold a board exported before: then its page and scripts are replaced, and its other files, such as a CNAME, are kept. With --format instead, prints the tickets a query finds, the same query `clara list` takes, or writes them to the file --out names inside the repository. `json` is an array of tickets with every field, as `clara list --json` gives them. `csv` has a header row and these columns, in this order: id, title, status, type, priority, assignee, points, labels (joined with `;`), sprint, epic, due, created, updated. A cell that starts with `=`, `+`, `-` or `@`, which a spreadsheet would run as a formula, is written after a `'`, so it shows as text. `md` is a report with a table for each status. --static and --format cannot be given together.",
+      "With --static, writes a website of the board into a folder of the repository: Clara's web app, with a snapshot of the board written into its page. It shows the board, backlog, sprint, graph, activity, docs and insights as they stand now, with filters, ticket timelines and the replay, and nothing on it can be changed. For each ticket, the snapshot may also include bounded Program-link metadata from this board's portfolio; these labels, recorded ownership, progress and source metadata become part of the published website, so review them before hosting it. Source locations and documents are not included, and the static page cannot open the full Program item. The combined serialized Program answer entries and any truncation marker are limited to 2 MB; links beyond that limit are marked unavailable, not treated as absent. The page asks nothing of the network and carries its own content security policy, so any static host can serve the folder as it is. It names the commit the board was at when the board is committed, and says when it is not. Only what the repository holds goes on the page, never what .clara/.local keeps on this machine, such as runs, plans and undo history. The folder must be new or empty, or hold a board exported before: then its page and scripts are replaced, and its other files, such as a CNAME, are kept. With --format instead, prints the tickets a query finds, the same query `clara list` takes, or writes them to the file --out names inside the repository. `json` is an array of tickets with every field, as `clara list --json` gives them. `csv` has a header row and these columns, in this order: id, title, status, type, priority, assignee, points, labels (joined with `;`), sprint, epic, due, created, updated. A cell that starts with `=`, `+`, `-` or `@`, which a spreadsheet would run as a formula, is written after a `'`, so it shows as text. `md` is a report with a table for each status. --static and --format cannot be given together.",
     uses: [
       'board.get',
       'ticket.list',
       'ticket.get',
+      'program.links_for_ticket',
       'insights.flow',
       'insights.forecast',
       'insights.scorecard',
@@ -1732,9 +1795,14 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
 ];
 
-/** Words that start a two-word command: `sprint`, `release`, `view`. */
+/** Incomplete command prefixes, such as `sprint` or `program view`. */
 export const PARENTS = [
-  ...new Set(COMMANDS.filter((c) => c.name.includes(' ')).map((c) => c.name.split(' ')[0])),
+  ...new Set(
+    COMMANDS.flatMap((command) => {
+      const words = command.name.split(' ');
+      return words.slice(1).map((_, index) => words.slice(0, index + 1).join(' '));
+    }),
+  ),
 ] as string[];
 
 export function findCommand(name: string): CommandSpec | undefined {
