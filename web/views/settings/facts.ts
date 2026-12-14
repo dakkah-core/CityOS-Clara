@@ -147,8 +147,43 @@ export function routeOf(when: string, agent: string, model: string): Route {
   };
 }
 
+/** A routing model is a name, never a place to enter common credential formats. */
+export function looksLikeCredential(value: string): boolean {
+  const candidate = value.trim();
+  return (
+    /^bearer\s+\S+/i.test(candidate) ||
+    /^(?:sk[-_]|ghp_|github_pat_|xox[baprs]-)[a-z0-9_-]{12,}$/i.test(candidate)
+  );
+}
+
 const sameRoute = (a: Route, b: Route) =>
   (a.when ?? '') === (b.when ?? '') && a.agent === b.agent && (a.model ?? '') === (b.model ?? '');
+
+/** Edit one unambiguous existing rule without changing its position or extension fields. */
+export function updatedRoute(
+  routes: readonly Route[],
+  was: Route,
+  change: { agent?: string; model?: string },
+): Route[] | undefined {
+  const matches = routes.flatMap((route, index) => (sameRoute(route, was) ? [index] : []));
+  if (matches.length !== 1) return undefined;
+  const index = matches[0] as number;
+  const current = routes[index] as Route;
+  const next = { ...current };
+  if (change.agent !== undefined) {
+    const agent = change.agent.trim().replace(/^agent:/, '');
+    if (agent === '') return undefined;
+    next.agent = agent;
+  }
+  if (change.model !== undefined) {
+    const model = change.model.trim();
+    if (model === '') delete next.model;
+    else next.model = model;
+  }
+  const changed = [...routes];
+  changed[index] = next;
+  return changed;
+}
 
 /**
  * The rules with one removed, or moved one place up, found by what it said when the page drew

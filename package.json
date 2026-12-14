@@ -74,6 +74,7 @@
     "docs/STATUS.md"
   ],
   "scripts": {
+    "dev:preview": "node scripts/dev-preview.mjs",
     "build": "node scripts/build.mjs && node scripts/build-web.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",

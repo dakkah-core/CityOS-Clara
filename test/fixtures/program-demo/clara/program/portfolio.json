@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "digital-services",
+      "title": "Digital Services Program (Synthetic)",
+      "kind": "program",
+      "status": "active",
+      "health": "watch",
+      "owner": "Demo Portfolio Office",
+      "child_inventory": "incomplete",
+      "schedule_state": "scheduled",
+      "start_date": "2026-10-01",
+      "due_date": "2027-06-30",
+      "source_ids": ["synthetic-brief"]
+    },
+    {
+      "id": "resident-services",
+      "title": "Resident Services Workstream",
+      "kind": "workstream",
+      "parent_id": "digital-services",
+      "status": "active",
+      "health": "watch",
+      "owner": "Demo: Amir",
+      "child_inventory": "complete",
+      "schedule_state": "scheduled",
+      "start_date": "2026-10-15",
+      "due_date": "2027-03-31",
+      "weight": 2,
+      "source_ids": ["synthetic-brief"]
+    },
+    {
+      "id": "service-directory",
+      "title": "Older directory title snapshot",
+      "kind": "task",
+      "parent_id": "resident-services",
+      "status": "backlog",
+      "owner": "Former demo owner",
+      "ticket_id": "DEM-1",
+      "progress": 70,
+      "weight": 1,
+      "schedule_state": "scheduled",
+      "start_date": "2026-11-01",
+      "due_date": "2027-02-01",
+      "source_ids": ["synthetic-brief"]
+    },
+    {
+      "id": "audit-timeline",
+      "title": "Add an audit event timeline",
+      "kind": "task",
+      "parent_id": "resident-services",
+      "status": "done",
+      "owner": "kai",
+      "ticket_id": "DEM-3",
+      "progress": 100,
+      "weight": 1,
+      "schedule_state": "scheduled",
+      "start_date": "2026-11-15",
+      "due_date": "2026-12-15",
+      "source_ids": ["synthetic-brief"]
+    },
+    {
+      "id": "online-permits",
+      "title": "Online Permits Workstream",
+      "kind": "workstream",
+      "parent_id": "digital-services",
+      "status": "active",
+      "health": "on_track",
+      "owner": "Demo: Sara",
+      "child_inventory": "complete",
+      "schedule_state": "scheduled",
+      "start_date": "2026-11-01",
+      "due_date": "2027-05-31",
+      "weight": 1,
+      "source_ids": ["synthetic-brief"]
+    },
+    {
+      "id": "permit-intake",
+      "title": "Deliver online permit intake",
+      "kind": "task",
+      "parent_id": "online-permits",
+      "status": "todo",
+      "owner": "sara",
+      "ticket_id": "DEM-2",
+      "progress": 35,
+      "weight": 2,
+      "schedule_state": "scheduled",
+      "start_date": "2026-12-01",
+      "due_date": "2027-04-15",
+      "source_ids": ["synthetic-brief"]
+    },
+    {
+      "id": "operations-readiness",
+      "title": "Operations readiness checklist",
+      "kind": "deliverable",
+      "parent_id": "online-permits",
+      "status": "backlog",
+      "owner": "Demo: Operations Team",
+      "progress": null,
+      "weight": 1,
+      "schedule_state": "unscheduled",
+      "source_ids": ["synthetic-brief"]
+    },
+    {
+      "id": "permit-policy-review",
+      "title": "Permit policy review (missing ticket example)",
+      "kind": "task",
+      "parent_id": "online-permits",
+      "status": "backlog",
+      "owner": null,
+      "ticket_id": "DEM-99",
+      "progress": 10,
+      "weight": 1,
+      "schedule_state": "scheduled",
+      "due_date": "2027-02-20",
+      "source_ids": ["synthetic-brief"]
+    }
+  ],
+  "sources": [
+    {
+      "id": "synthetic-brief",
+      "title": "Synthetic program brief",
+      "owner": "Demo Data Team",
+      "revision": "demo-v1",
+      "observed_at": "2026-12-14T12:00:00Z",
+      "classification": "synthetic"
+    }
+  ],
+  "relationships": [
+    {
+      "id": "permit-depends-on-directory",
+      "from_id": "permit-intake",
+      "to_id": "service-directory",
+      "kind": "depends_on",
+      "source_ids": ["synthetic-brief"]
+    },
+    {
+      "id": "audit-supports-directory",
+      "from_id": "audit-timeline",
+      "to_id": "service-directory",
+      "kind": "supports",
+      "source_ids": ["synthetic-brief"]
+    }
+  ]
+}

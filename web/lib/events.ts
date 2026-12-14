@@ -198,6 +198,8 @@ export function eventText(event: Event, max = 80, quote = true): string {
         : `saved ${text('path') || 'a document'}`;
     case 'doc_deleted':
       return `deleted ${text('path') || 'a note'}`;
+    case 'program_saved':
+      return 'updated the program portfolio';
     case 'config_changed':
       return text('setting') === ''
         ? 'changed the settings'

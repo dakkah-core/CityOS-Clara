@@ -110,6 +110,7 @@ function checkCaller(operation: Operation<never, unknown>, actor: string): void 
 }
 
 function parseInput<I>(operation: Operation<I, unknown>, raw: unknown): I {
+  operation.validateRawInput?.(raw ?? {});
   if (hasLoneSurrogate(raw)) {
     throw fail(
       'INVALID_INPUT',

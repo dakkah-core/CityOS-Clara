@@ -48,13 +48,15 @@ When a rule of the board says no, the answer is a tool error (`isError`) whose t
 
 ### clara_project
 
-Start here. The project in short: what it is for, how much work is in each status, the active sprint, the work you hold, and how many tickets are ready for you.
+Start here. The project in short: its idea, tickets, active sprint and your work. Set section to program to read the file-based program portfolio, including source references and inventory completeness.
 
 Reads only: annotated `readOnlyHint`.
 
-It takes nothing but `actor`.
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `section` | one of `overview`, `program` |  | overview (default) shows the project; program reads its program portfolio. |
 
-Runs `project.show`, `idea.get`, `ticket.list`, `ticket.next`.
+Runs `project.show`, `idea.get`, `ticket.list`, `ticket.next`, `program.get`.
 
 ### clara_next
 

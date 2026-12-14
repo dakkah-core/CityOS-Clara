@@ -1,21 +1,26 @@
 import { describe, expect, it } from 'vitest';
+import { chooseAgent } from '../../../library/conductor/route.js';
 import { parseConfig, serializeConfig } from '../../../library/format/config.js';
 import { defaultConfig } from '../../../library/model/defaults.js';
 import { ON_APPROVE } from '../../../library/model/types.js';
+import { emptyBoard } from '../../../library/ops/load.js';
 import {
   changedRoutes,
   changedSetup,
   limitStatuses,
+  looksLikeCredential,
   numberOf,
   ON_APPROVE_CHOICES,
   REVIEW_CHOICES,
   RUN_LIMITS,
   routeOf,
   takenCheckName,
+  updatedRoute,
   withCheck,
   withPerson,
   withSetup,
 } from '../../../web/views/settings/facts.js';
+import { makeTicket } from '../../helpers/factory.js';
 
 const checks = [
   { name: 'test', run: 'npm test', timeout_s: 600 },
@@ -143,5 +148,47 @@ describe('the routing settings', () => {
     expect(
       changedRoutes([docs, rest], { when: 'label:docs', agent: 'claude' }, 'up'),
     ).toBeUndefined();
+  });
+
+  it('edits an existing route in place, preserves extensions, and changes the actual agent/model choice', async () => {
+    const previous = { when: 'label:docs', agent: 'claude', model: 'opus', extra: 'keep' };
+    const routes = [previous, { agent: 'codex' }];
+    const changed = updatedRoute(routes, previous, { agent: 'agent:codex', model: 'model-v1' });
+    expect(changed).toEqual([
+      { when: 'label:docs', agent: 'codex', model: 'model-v1', extra: 'keep' },
+      { agent: 'codex' },
+    ]);
+    expect(routes[0]).toEqual(previous);
+    const board = emptyBoard('v1', {
+      ...defaultConfig('GEN', 'Genesis', []),
+      routing: changed ?? [],
+    });
+    const ticket = makeTicket({ labels: ['docs'] });
+    expect(await chooseAgent(board, ticket, { now: new Date('2026-12-14T00:00:00Z') })).toEqual({
+      agent: 'codex',
+      model: 'model-v1',
+      via: 'rule',
+      rule: 1,
+    });
+    if (changed === undefined || changed[0] === undefined) throw new Error('rule not updated');
+    expect(updatedRoute(changed, changed[0], { model: '' })?.[0]).toEqual({
+      when: 'label:docs',
+      agent: 'codex',
+      extra: 'keep',
+    });
+  });
+
+  it('refuses ambiguous, changed, or empty-agent edits', () => {
+    const rule = { when: 'label:docs', agent: 'claude' };
+    expect(updatedRoute([rule, { ...rule }], rule, { model: 'opus' })).toBeUndefined();
+    expect(updatedRoute([{ ...rule, agent: 'codex' }], rule, { model: 'opus' })).toBeUndefined();
+    expect(updatedRoute([rule], rule, { agent: '  agent:  ' })).toBeUndefined();
+  });
+
+  it('recognizes common credential-shaped values in the model field', () => {
+    expect(looksLikeCredential('sk-examplekey0123456789')).toBe(true);
+    expect(looksLikeCredential('Bearer example')).toBe(true);
+    expect(looksLikeCredential('openai/example-model')).toBe(false);
+    expect(looksLikeCredential('')).toBe(false);
   });
 });

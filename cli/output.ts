@@ -6,7 +6,7 @@
  * keeps the line that answers the command (`add -q` prints only the new id) and drops the
  * rest.
  */
-import { contextMarkdown } from '../library/context/render.js';
+import { contextMarkdown, oneLine } from '../library/context/render.js';
 import { underTitle } from '../library/format/body.js';
 import type { Plan } from '../library/model/plan.js';
 import type { Event, Release, Sprint, Ticket, View } from '../library/model/types.js';
@@ -14,6 +14,7 @@ import type { ContextPack } from '../library/ops/context.js';
 import type { NoteOut, NoteSummary, PageOut, PageSummary } from '../library/ops/knowledge.js';
 import type { PlanApplied, PlanShown, PlanSummary } from '../library/ops/plan.js';
 import type { TemplateOut } from '../library/ops/templates.js';
+import type { ProgramProjection } from '../library/program/projection.js';
 import type { TicketCode } from '../library/rules/sync.js';
 import type { CommandSpec } from './commands.js';
 import { appliedLines, editedLines, planLines, planListLines } from './plan-print.js';
@@ -59,6 +60,41 @@ export function readable(
     return [`Nothing to do: ${ticketLine(pr, ticket)} is already that way.`];
   }
   switch (spec.name) {
+    case 'program':
+      return value.exists === false
+        ? ['No program portfolio file exists on this board; the inventory is unknown.']
+        : [
+            'Program portfolio (inventory completeness is recorded per item):',
+            JSON.stringify(value.program, null, 2),
+          ];
+    case 'program project': {
+      const projection = value as unknown as ProgramProjection;
+      const lines = [
+        `Program projection for ${oneLine(projection.board_key)}: ${projection.projected_items} of ${projection.total_items} recorded items included; ${projection.omitted_items} omitted.`,
+        'Linked ticket fields below come from this selected Clara board. The saved portfolio and tickets were not changed.',
+      ];
+      if (!projection.exists || projection.total_items === 0) {
+        lines.push('The recorded portfolio is empty; inventory completeness is unknown.');
+      }
+      for (const item of projection.items) {
+        const record = projection.program.items.find(({ id }) => id === item.item_id);
+        const ticket = item.ticket;
+        const label = record === undefined ? '' : oneLine(record.title);
+        const detail =
+          ticket === undefined
+            ? `${label === '' ? '' : `: ${label}`}${item.reason === undefined ? '' : ` (${item.reason})`}`
+            : `: ${oneLine(ticket.id)} ${oneLine(ticket.title)} [${oneLine(ticket.status)}; ${oneLine(ticket.assignee ?? 'unassigned')}]${item.snapshot_diff.includes('title') && label !== '' ? ` (recorded title: ${label})` : ''}`;
+        lines.push(
+          `  ${oneLine(item.item_id)}: ${item.state}${item.reference_id === null ? '' : ` (${oneLine(item.reference_id)})`}${detail}`,
+        );
+      }
+      if (!projection.all_recorded_items_projected) {
+        lines.push(
+          'This is a bounded projection of recorded items, not a complete portfolio inventory.',
+        );
+      }
+      return lines;
+    }
     case 'add': {
       const created = ticket as Ticket;
       if (quiet) return [created.id];

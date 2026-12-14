@@ -415,12 +415,13 @@ export const configSet = defineOperation({
   name: 'config.set',
   title: 'Change a setting',
   description:
-    'Sets one setting by its dotted name, such as `review.mode` or `wip_limits.in_progress`, or removes it with `unset`. A name that is not a setting is refused with the one most likely meant; `unset` removes any key. The whole file is checked before it is written.',
+    'Sets one setting by its dotted name, such as `review.mode` or `wip_limits.in_progress`, or removes it with `unset`. A name that is not a setting is refused with the one most likely meant; `unset` removes any key. The whole file is checked before it is written. When supplied, `expected_version` refuses a change if the Clara storage version has changed since it was read. This does not fence independent external file edits.',
   input: z
     .strictObject({
       key: z.string().min(1).max(200),
       value: z.unknown().optional(),
       unset: z.boolean().default(false),
+      expected_version: z.string().min(1).max(512).optional(),
     })
     .refine(
       (input) => input.unset !== (input.value !== undefined),
@@ -434,6 +435,15 @@ export const configSet = defineOperation({
     const parts = settingPath(input.key);
     tx.refuseInRun('change the settings later runs work under');
     if (tx.isAgent) agentMaySet(tx, parts[0]);
+    // The engine reruns this operation after a lost commit race, so the precondition is
+    // checked again against the board read for every attempt, before touching the setting.
+    if (input.expected_version !== undefined && input.expected_version !== tx.board.version) {
+      throw fail(
+        'STALE_EDIT',
+        'The board changed since these settings were read.',
+        'Review the latest settings before applying your change.',
+      );
+    }
     // Removing is always allowed: it is how a mistyped setting already in the file goes.
     const unknown = input.unset ? undefined : unknownSetting(parts);
     if (unknown !== undefined) noSuchSetting(unknown, input.key);

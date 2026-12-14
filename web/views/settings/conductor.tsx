@@ -14,16 +14,19 @@ import type { Config } from '../../client/types.js';
 import { Button, Mark } from '../../components/ui.js';
 import { ArrowUpIcon, CloseIcon, LockIcon, PlusIcon } from '../../icons.js';
 import type { Clara } from '../../state/context.js';
+import { isRefusal } from '../../state/store.js';
 import { InlineInput } from '../ticket/inline.js';
 import {
   changedRoutes,
   changedSetup,
+  looksLikeCredential,
   numberOf,
   ON_APPROVE_CHOICES,
   type OnApprove,
   type Route,
   RUN_LIMITS,
   routeOf,
+  updatedRoute,
   withSetup,
 } from './facts.js';
 import { latest, Row, Section, save, usePending } from './parts.js';
@@ -235,6 +238,13 @@ function NewRoute({ clara, agents }: { clara: Clara; agents: readonly string[] }
   const ready = agent.trim().replace(/^agent:/, '') !== '' && !busy;
   const add = async () => {
     if (!ready) return;
+    if (looksLikeCredential(model)) {
+      clara.store.notify({
+        tone: 'error',
+        message: 'Enter a model name, not an API key or token.',
+      });
+      return;
+    }
     setBusy(true);
     const route = routeOf(when, agent, model);
     const saved = await save(
@@ -326,6 +336,63 @@ export function Routing({
   const profiles = (clara.store.board.value?.agents ?? []).map((agent) => agent.name);
   const agents = [...new Set([...profiles, ...SETUP_AGENTS])];
   const routes = config.routing;
+  const [draft, setDraft] = useState<{
+    route: Route;
+    routes: Route[];
+    version: string;
+    agent: string;
+    model: string;
+  }>();
+  const [editError, setEditError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+
+  const beginEdit = (route: Route) => {
+    const board = clara.store.board.value;
+    if (board === undefined || updatedRoute(board.config.routing, route, {}) === undefined) {
+      clara.store.notify({
+        tone: 'error',
+        message: 'That rule changed or is duplicated. Refresh it before editing.',
+      });
+      return;
+    }
+    setEditError(undefined);
+    setDraft({
+      route,
+      routes: board.config.routing,
+      version: board.version,
+      agent: route.agent,
+      model: route.model ?? '',
+    });
+  };
+
+  const commitEdit = async () => {
+    if (draft === undefined || saving) return;
+    if (looksLikeCredential(draft.model)) {
+      setEditError('Enter a model name, not an API key or token.');
+      return;
+    }
+    const changed = updatedRoute(draft.routes, draft.route, {
+      agent: draft.agent,
+      model: draft.model,
+    });
+    if (changed === undefined) {
+      setEditError('Enter an agent name. The rule must not be duplicated.');
+      return;
+    }
+    setSaving(true);
+    setEditError(undefined);
+    const result = await clara.store.act(
+      'config.set',
+      { key: 'routing', value: changed, expected_version: draft.version },
+      { quiet: true, done: 'Updated the agent routing rule.', undo: true },
+    );
+    setSaving(false);
+    if (isRefusal(result)) {
+      setEditError([result.message, result.hint].filter(Boolean).join(' '));
+      return;
+    }
+    setDraft(undefined);
+  };
   return (
     <Section
       id="settings-routing"
@@ -338,6 +405,14 @@ export function Routing({
         </>
       }
     >
+      <p class="settings-help">
+        Edit the agent and model on a rule, or add one below. Rules store these names in this board;
+        never enter API keys or passwords here. The model applies to work routed by the rule; a
+        planning run uses its selected agent profile's model, and an interactive chat has its own
+        choice. Agent installation, sign-in and model availability are not checked by this page; run{' '}
+        <code>clara agents</code> to check the agent. These rules do not connect a direct model
+        provider or an OpenCodex gateway. OpenCode is a separate agent adapter.
+      </p>
       {config.router.command === null ? null : (
         <p class="settings-trust">
           <LockIcon />
@@ -369,12 +444,19 @@ export function Routing({
                 <span class="settings-route-agent">
                   <Mark actor={`agent:${route.agent}`} size="sm" />
                   <span>{route.agent}</span>
-                  {route.model === undefined ? null : (
-                    <span class="settings-item-note">{route.model}</span>
-                  )}
+                  <span class="settings-item-note">{route.model ?? 'Agent default'}</span>
                 </span>
                 {locked ? null : (
                   <span class="settings-route-actions">
+                    <Button
+                      size="sm"
+                      kind="quiet"
+                      aria-label={`Edit ${said}`}
+                      disabled={draft !== undefined}
+                      onClick={() => beginEdit(route)}
+                    >
+                      Edit
+                    </Button>
                     {index === 0 ? null : (
                       <Button
                         size="sm"
@@ -397,6 +479,59 @@ export function Routing({
             );
           })}
         </ol>
+      )}
+      <datalist id="settings-edit-route-agents">
+        {agents.map((name) => (
+          <option key={name} value={name} />
+        ))}
+      </datalist>
+      {draft === undefined ? null : (
+        <form
+          class="settings-new-route"
+          aria-label="Edit routing rule"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void commitEdit();
+          }}
+        >
+          <div class="field">
+            <label class="field-label" for="settings-edit-route-agent">
+              Agent
+            </label>
+            <input
+              id="settings-edit-route-agent"
+              class="input input-sm"
+              list="settings-edit-route-agents"
+              value={draft.agent}
+              disabled={saving}
+              autoComplete="off"
+              spellcheck={false}
+              onInput={(event) => setDraft({ ...draft, agent: event.currentTarget.value })}
+            />
+          </div>
+          <div class="field">
+            <label class="field-label" for="settings-edit-route-model">
+              Model
+            </label>
+            <input
+              id="settings-edit-route-model"
+              class="input input-sm"
+              value={draft.model}
+              placeholder="Agent default"
+              disabled={saving}
+              autoComplete="off"
+              spellcheck={false}
+              onInput={(event) => setDraft({ ...draft, model: event.currentTarget.value })}
+            />
+          </div>
+          <Button type="submit" size="sm" disabled={saving}>
+            Save rule
+          </Button>
+          <Button size="sm" disabled={saving} onClick={() => setDraft(undefined)}>
+            Cancel
+          </Button>
+          {editError === undefined ? null : <p role="alert">{editError} Your draft is kept.</p>}
+        </form>
       )}
       {locked ? null : <NewRoute clara={clara} agents={agents} />}
     </Section>

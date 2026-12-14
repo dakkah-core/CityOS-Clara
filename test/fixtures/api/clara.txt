@@ -178,6 +178,10 @@ planSchema
 planShow
 planStore
 prList
+programGet
+programPreviewImport
+programProject
+programSave
 projectInit
 projectMigrate
 projectShow

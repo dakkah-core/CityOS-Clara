@@ -39,6 +39,7 @@ const SprintView = lazy(() => import('./sprint/sprint.js').then((m) => m.SprintV
 const ReviewView = lazy(() => import('./review/review.js').then((m) => m.ReviewView));
 const AgentsView = lazy(() => import('./agents/agents.js').then((m) => m.AgentsView));
 const ActivityView = lazy(() => import('./activity/activity.js').then((m) => m.ActivityView));
+const ProgramView = lazy(() => import('./program/program.js').then((m) => m.ProgramView));
 const ProjectView = lazy(() => import('./project/project.js').then((m) => m.ProjectView));
 const IdeaView = lazy(() => import('./idea/idea.js').then((m) => m.IdeaView));
 const PlanView = lazy(() => import('./plan/plan-page.js').then((m) => m.PlanView));
@@ -68,6 +69,14 @@ export const BUILT_VIEWS: readonly ViewEntry[] = [
     icon: BoardIcon,
     component: BoardView,
     filter: true,
+    listed: true,
+  },
+  {
+    name: 'program',
+    title: 'Program',
+    icon: GraphIcon,
+    component: ProgramView,
+    filter: false,
     listed: true,
   },
   {

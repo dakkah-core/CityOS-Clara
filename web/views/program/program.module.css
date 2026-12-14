@@ -1,0 +1,188 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--clara-space-4);
+  padding: var(--clara-space-4);
+  max-width: 100%;
+}
+
+.toolbar,
+.summary,
+.views,
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--clara-space-2);
+}
+
+.toolbar {
+  justify-content: space-between;
+}
+.summary,
+.panel,
+.detail {
+  padding: var(--clara-space-4);
+  border: 1px solid var(--clara-border);
+  border-radius: var(--clara-radius-md);
+  background: var(--clara-surface);
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--clara-space-4);
+}
+.panel,
+.detail {
+  min-width: 0;
+}
+.panel {
+  overflow: auto;
+}
+.heading {
+  font: var(--clara-text-lg);
+}
+.muted {
+  color: var(--clara-text-2);
+}
+.list {
+  padding-inline-start: var(--clara-space-4);
+}
+.list .list {
+  border-inline-start: 1px solid var(--clara-border);
+}
+.row {
+  padding-block: var(--clara-space-1);
+}
+.item {
+  flex: 1;
+  text-align: start;
+  justify-content: flex-start;
+  min-width: 0;
+}
+.detail dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--clara-space-2) var(--clara-space-4);
+}
+.detail dt {
+  color: var(--clara-text-2);
+}
+.detail dd {
+  overflow-wrap: anywhere;
+}
+.table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: start;
+}
+.table th,
+.table td {
+  border-bottom: 1px solid var(--clara-border);
+  padding: var(--clara-space-2);
+  text-align: start;
+  vertical-align: top;
+}
+.table th {
+  color: var(--clara-text-2);
+}
+.form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--clara-space-3);
+  margin-block: var(--clara-space-3);
+}
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--clara-space-1);
+}
+.sourceChoice {
+  display: flex;
+  align-items: center;
+  gap: var(--clara-space-2);
+}
+.error {
+  color: var(--clara-danger);
+}
+.mapControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--clara-space-2);
+  margin-bottom: var(--clara-space-3);
+}
+.mapCanvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  border: 1px solid var(--clara-border);
+  background: var(--clara-sunken);
+  touch-action: none;
+  cursor: grab;
+}
+.mapParent,
+.mapRelationship {
+  fill: none;
+  stroke: var(--clara-text-3);
+  stroke-width: 2;
+}
+.mapRelationship {
+  stroke: var(--clara-chart);
+  stroke-dasharray: 6 4;
+}
+.mapArrow {
+  fill: var(--clara-chart);
+}
+.mapEdgeLabel {
+  fill: var(--clara-text-2);
+  font: var(--clara-text-xs);
+}
+.mapButton {
+  cursor: pointer;
+}
+.mapNode {
+  fill: var(--clara-surface);
+  stroke: var(--clara-border-strong);
+  stroke-width: 2;
+}
+.mapSelected,
+.mapButton:focus-visible .mapNode {
+  stroke: var(--clara-focus);
+  stroke-width: 4;
+}
+.mapNodeTitle {
+  fill: var(--clara-text);
+  font: var(--clara-text-lg);
+}
+.mapNodeMeta {
+  fill: var(--clara-text-2);
+  font: var(--clara-text-xs);
+}
+.scheduleScroll {
+  overflow: auto;
+  max-height: 34rem;
+  border: 1px solid var(--clara-border);
+}
+.scheduleCanvas {
+  display: block;
+  background: var(--clara-sunken);
+}
+.scheduleRow {
+  fill: var(--clara-surface);
+  stroke: var(--clara-border);
+}
+.scheduleBar {
+  stroke: var(--clara-chart);
+  stroke-width: 5;
+}
+.scheduleStart {
+  fill: var(--clara-success);
+}
+.scheduleDue {
+  fill: var(--clara-warm);
+}
+@media (max-width: 767px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

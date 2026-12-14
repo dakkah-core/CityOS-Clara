@@ -37,6 +37,7 @@ import { cutText, ideaGet, ideaOpening, ticketContext } from '../library/ops/con
 import type { Operation } from '../library/ops/define.js';
 import { knowledgePropose } from '../library/ops/knowledge.js';
 import { planApply, planPropose } from '../library/ops/plan.js';
+import { programGet } from '../library/ops/program.js';
 import { projectShow, projectStandup } from '../library/ops/project.js';
 import type { AnyOperation } from '../library/ops/registry.js';
 import { inputJsonSchema, type JsonSchemaObject } from '../library/ops/schema.js';
@@ -146,10 +147,42 @@ const project: ToolSpec = {
   name: 'clara_project',
   title: 'Start here',
   description:
-    'Start here. The project in short: what it is for, how much work is in each status, the active sprint, the work you hold, and how many tickets are ready for you.',
-  operations: [projectShow, ideaGet, ticketList, ticketNext],
-  input: { type: 'object', properties: {}, additionalProperties: false },
-  async run(call) {
+    'Start here. The project in short: its idea, tickets, active sprint and your work. Set section to program to read the file-based program portfolio, including source references and inventory completeness.',
+  operations: [projectShow, ideaGet, ticketList, ticketNext, programGet],
+  input: {
+    type: 'object',
+    properties: {
+      section: {
+        type: 'string',
+        enum: ['overview', 'program'],
+        description: 'overview (default) shows the project; program reads its program portfolio.',
+      },
+    },
+    additionalProperties: false,
+  },
+  own: ['section'],
+  async run(call, args) {
+    if (Object.keys(args).some((key) => key !== 'section')) {
+      throw fail(
+        'INVALID_INPUT',
+        'clara_project only accepts section.',
+        'Leave section out, or choose overview or program.',
+      );
+    }
+    if (args.section === 'program') {
+      const value = await call(programGet, {});
+      if (!value.exists) {
+        return 'No program portfolio file exists on this board; the inventory is unknown.';
+      }
+      return `Program portfolio; inventory completeness is recorded per item.\n${fence('program portfolio', JSON.stringify(value.program, null, 2))}`;
+    }
+    if (args.section !== undefined && args.section !== 'overview') {
+      throw fail(
+        'INVALID_INPUT',
+        'section must be overview or program.',
+        'Choose overview or program.',
+      );
+    }
     const board = await call(projectShow, {});
     const idea = await call(ideaGet, {});
     const mine = await call(ticketList, {

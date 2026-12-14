@@ -8,6 +8,7 @@ import { type Signal, signal } from '@preact/signals';
 
 export const VIEWS = [
   'board',
+  'program',
   'agents',
   'project',
   'plan',

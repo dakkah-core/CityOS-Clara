@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { execute } from '../../../library/ops/engine.js';
 import {
   configGet,
   configSet,
@@ -11,6 +12,7 @@ import {
 import { sprintCreate, sprintStart } from '../../../library/ops/sprints.js';
 import { ticketArchive } from '../../../library/ops/tickets.js';
 import { ticketClaim } from '../../../library/ops/workflow.js';
+import type { Storage } from '../../../library/storage/types.js';
 import { AGENT, PERSON, testBoard } from '../../helpers/board.js';
 
 describe('project.show', () => {
@@ -82,6 +84,56 @@ describe('config.get and config.set', () => {
       data: { setting: 'review.mode', old_value: 'human', new_value: 'agent' },
     });
     expect(board.storage.snapshot()['config.json']).toContain('"mode": "agent"');
+  });
+
+  it('accepts a matching board version and refuses a stale whole-routing edit', async () => {
+    const board = testBoard({ routing: [{ agent: 'claude', model: 'opus' }] });
+    const version = await board.storage.version();
+    await board.run(configSet, PERSON, {
+      key: 'routing',
+      value: [{ agent: 'claude', model: 'sonnet' }],
+      expected_version: version,
+    });
+    const before = board.storage.snapshot()['config.json'];
+    const refused = await board.refuse(configSet, PERSON, {
+      key: 'routing',
+      value: [{ agent: 'codex', model: 'other' }],
+      expected_version: version,
+    });
+    expect(refused.code).toBe('STALE_EDIT');
+    expect(board.storage.snapshot()['config.json']).toBe(before);
+  });
+
+  it('checks the original version again after a competing commit wins the race', async () => {
+    const board = testBoard({ routing: [{ agent: 'claude', model: 'opus' }] });
+    const version = await board.storage.version();
+    const winner = JSON.parse(board.storage.snapshot()['config.json'] as string);
+    winner.routing = [{ agent: 'codex', model: 'winner', future_field: 'keep' }];
+    let raced = false;
+    const storage: Storage = {
+      ...board.storage,
+      async commit(changes, message, expected) {
+        if (!raced) {
+          raced = true;
+          await board.storage.commit(
+            [{ type: 'write', path: 'config.json', content: `${JSON.stringify(winner)}\n` }],
+            'a competing edit',
+          );
+        }
+        return board.storage.commit(changes, message, expected);
+      },
+    };
+    await expect(
+      execute(configSet, { ...board.session, storage }, PERSON, {
+        key: 'routing',
+        value: [{ agent: 'claude', model: 'loser' }],
+        expected_version: version,
+      }),
+    ).rejects.toMatchObject({ code: 'STALE_EDIT' });
+    expect(JSON.parse(board.storage.snapshot()['config.json'] as string).routing).toEqual([
+      { agent: 'codex', model: 'winner', future_field: 'keep' },
+    ]);
+    expect(board.sleeps).toHaveLength(1);
   });
 
   it('lets an agent change settings, but not who approves work (D-157)', async () => {

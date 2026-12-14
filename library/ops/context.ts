@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import { relevantNotes } from '../context/notes.js';
+import { readProgramTicketContext } from '../context/program.js';
 import { fail } from '../errors.js';
 import {
   CRITERIA_TITLE,
@@ -265,6 +266,10 @@ const contextOutput = z.object({
   brain: z.array(
     z.object({ path: z.string(), title: z.string(), why: z.array(z.string()), text: z.string() }),
   ),
+  /** Program records explicitly linked to this exact ticket, serialized as untrusted text. */
+  program: z.array(z.string()).optional(),
+  /** Program context could not be read; the rest of the ticket context remains available. */
+  program_warning: z.string().optional(),
   /** How the project works, from `docs/conventions.md`. */
   conventions: z.string().optional(),
   related: z.array(brief.extend({ link: z.enum(['relates', 'duplicates']) })),
@@ -330,6 +335,27 @@ export const ticketContext = defineOperation({
       (item) => item.answer.length + (item.question?.length ?? 0),
       (count) => pluralise(count, 'older answer', 'older answers'),
     );
+
+    const programContext = await readProgramTicketContext(
+      tx.storage,
+      [ticket.id],
+      tx.board.version,
+    );
+    if (programContext.warning !== undefined) tx.warn(programContext.warning);
+    const program = budget.some(
+      programContext.entries,
+      (entry) => entry.length,
+      (count) => pluralise(count, 'linked program item', 'linked program items'),
+    );
+    if (programContext.omitted > 0) {
+      budget.omitted.push(
+        pluralise(
+          programContext.omitted,
+          'additional linked program item',
+          'additional linked program items',
+        ),
+      );
+    }
 
     // Then the neighbours: what this work builds on, and why it exists.
     const reports = dependencyReports(tx, ticket, events.all);
@@ -454,6 +480,8 @@ export const ticketContext = defineOperation({
     if (conventions !== undefined) pack.conventions = conventions;
     if (now !== undefined) pack.now = now;
     if (idea !== undefined) pack.idea = idea;
+    if (program.length > 0) pack.program = program;
+    if (programContext.warning !== undefined) pack.program_warning = programContext.warning;
     if (epic !== undefined) pack.epic = epic;
     if (parentTicket !== undefined) pack.parent = briefOf(parentTicket);
     return pack;

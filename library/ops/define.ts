@@ -24,6 +24,8 @@ export interface Operation<I = unknown, O = unknown> {
   /** What it does and when to use it, in plain sentences. Shown in help and tool lists. */
   description: string;
   input: z.ZodType<I>;
+  /** Check raw input before parsing when parsing could discard unsafe information. */
+  validateRawInput?(raw: unknown): void;
   output: z.ZodType<O>;
   /** Who may call it. `system` is never a caller from outside. */
   callers: readonly ActorKind[];

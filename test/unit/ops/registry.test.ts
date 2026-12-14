@@ -15,6 +15,7 @@ import * as knowledge from '../../../library/ops/knowledge.js';
 import * as plan from '../../../library/ops/plan.js';
 import * as project from '../../../library/ops/project.js';
 import * as prs from '../../../library/ops/prs.js';
+import * as program from '../../../library/ops/program.js';
 import { findOperation, OPERATIONS, operationsFor } from '../../../library/ops/registry.js';
 import * as routines from '../../../library/ops/routines.js';
 import * as runReads from '../../../library/ops/run-reads.js';
@@ -46,6 +47,7 @@ describe('the operations registry', () => {
       plan,
       project,
       prs,
+      program,
       runReads,
       runs,
       routines,

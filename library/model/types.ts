@@ -417,6 +417,7 @@ export const EVENT_KINDS = [
   'view_deleted',
   'doc_saved',
   'doc_deleted',
+  'program_saved',
   'knowledge_proposed',
   'knowledge_accepted',
   'knowledge_rejected',

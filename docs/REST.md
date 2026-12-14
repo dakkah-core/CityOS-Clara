@@ -26,7 +26,7 @@ curl -s http://127.0.0.1:25272/api/ops/ticket.list \
 | Route | What it does |
 | --- | --- |
 | `GET /api/session` | Who the server acts as and which Clara it is: `{ "ok": true, "value": { "actor", "version" } }`, and `simulation`, what to say on every screen, when `clara demo` serves the board. A [hosted board](HOSTED.md) adds `account`: `{ "repo", "signedIn" }`, and `"canChange": false` when GitHub lets the signed-in account read the repository but not push to it. |
-| `POST /api/ops/<name>` | Runs one of the 90 [operations](#operations) below. |
+| `POST /api/ops/<name>` | Runs one of the 94 [operations](#operations) below. |
 | `GET /api/events` | The board as it changes, as Server-Sent Events; see [Live updates](#live-updates). |
 | `GET /api/attachments/<id>/<name>` | An attachment's bytes, such as `/api/attachments/GEN-12/shot.png`: `Content-Type` is the type read from the bytes (PNG, JPEG, GIF or WebP), with `X-Content-Type-Options: nosniff` and `Content-Disposition: inline`. A name that is not an attachment's is `400`, and a file that is missing or not one of those images is `404`. |
 
@@ -86,6 +86,10 @@ A comment line arrives every 25 seconds while nothing changes, so nothing betwee
 | [`idea.update`](#ideaupdate) | Write the idea |  |
 | [`board.get`](#boardget) | Read the whole board | yes |
 | [`board.at`](#boardat) | Show the board at a past moment | yes |
+| [`program.get`](#programget) | Read the program portfolio | yes |
+| [`program.project`](#programproject) | Project the program onto Clara tickets | yes |
+| [`program.preview_import`](#programpreview_import) | Preview a program import | yes |
+| [`program.save`](#programsave) | Save the program portfolio |  |
 | [`config.get`](#configget) | Show the settings | yes |
 | [`config.set`](#configset) | Change a setting |  |
 | [`ticket.create`](#ticketcreate) | Create a ticket |  |
@@ -226,6 +230,44 @@ It takes an empty object, `{}`.
 | --- | --- | --- | --- |
 | `at` | string | yes | The moment: a date, meaning the end of that day in UTC, or a time with a zone, such as 2026-11-12T15:00:00Z. |
 
+### program.get
+
+**Read the program portfolio.** Reads the program portfolio from the board file, preserving source identities and unknown fields. A missing portfolio is empty, not a complete inventory.
+
+`POST /api/ops/program.get`. Reads only.
+
+It takes an empty object, `{}`.
+
+### program.project
+
+**Project the program onto Clara tickets.** Reads a bounded program snapshot and resolves its ticket links only in the selected Clara board. Board version and portfolio file tag are distinct; copied ticket fields are never written back.
+
+`POST /api/ops/program.project`. Reads only. Only a person may call it, as the local server does.
+
+It takes an empty object, `{}`.
+
+### program.preview_import
+
+**Preview a program import.** Compares a normalized JSON portfolio with this board without writing it. A conflict never overwrites an existing record, and the reviewed version is required when saving.
+
+`POST /api/ops/program.preview_import`. Reads only. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `text` | string, up to 1000000 characters | yes | The comment, in Markdown. Mention people with @name. |
+| `version` | string, up to 200 characters |  |  |
+
+### program.save
+
+**Save the program portfolio.** Writes a complete program portfolio with the file version read by program.get. New portfolios omit the version. Existing source and unknown fields must be retained by the caller.
+
+`POST /api/ops/program.save`. Changes the board. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `program` | object | yes |  |
+| `version` | string, up to 200 characters |  |  |
+
 ### config.get
 
 **Show the settings.** Every setting in `.clara/config.json`, with defaults filled in.
@@ -236,7 +278,7 @@ It takes an empty object, `{}`.
 
 ### config.set
 
-**Change a setting.** Sets one setting by its dotted name, such as `review.mode` or `wip_limits.in_progress`, or removes it with `unset`. A name that is not a setting is refused with the one most likely meant; `unset` removes any key. The whole file is checked before it is written.
+**Change a setting.** Sets one setting by its dotted name, such as `review.mode` or `wip_limits.in_progress`, or removes it with `unset`. A name that is not a setting is refused with the one most likely meant; `unset` removes any key. The whole file is checked before it is written. When supplied, `expected_version` refuses a change if the Clara storage version has changed since it was read. This does not fence independent external file edits.
 
 `POST /api/ops/config.set`. Changes the board.
 
@@ -245,6 +287,7 @@ It takes an empty object, `{}`.
 | `key` | string, up to 200 characters | yes | The setting, with dots: review.mode or wip_limits.in_progress. |
 | `value` | any value |  | The new value. Numbers, true, false and JSON are read as such; anything else is text. |
 | `unset` | true or false |  | Remove the setting. |
+| `expected_version` | string, up to 512 characters |  |  |
 
 ### ticket.create
 

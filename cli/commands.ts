@@ -612,6 +612,21 @@ export const COMMANDS: readonly CommandSpec[] = [
   },
   { name: 'status', group: 'Flow', op: 'project.show', examples: ['clara status'] },
   {
+    name: 'program',
+    group: 'Flow',
+    op: 'program.get',
+    examples: ['clara program', 'clara program --json'],
+  },
+  {
+    name: 'program project',
+    group: 'Flow',
+    op: 'program.project',
+    summary: 'Resolve program links in the selected Clara board',
+    description:
+      'Reads the portfolio and projects linked ticket fields from this selected board only. It never changes the portfolio or tickets. The result is bounded to 200 recorded portfolio items; omitted items and unresolved links are shown explicitly. This person-only command is separate from `clara program`, which reads the saved portfolio snapshot.',
+    examples: ['clara program project', 'clara program project --json'],
+  },
+  {
     name: 'serve',
     group: 'Flow',
     summary: 'Open the board in a browser, from this machine only',

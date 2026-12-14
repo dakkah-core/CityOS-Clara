@@ -53,6 +53,7 @@ import {
   viewSave,
 } from './project.js';
 import { prList, ticketMerged } from './prs.js';
+import { programGet, programPreviewImport, programProject, programSave } from './program.js';
 import { routineList, routineRun } from './routines.js';
 import { runGet, runList, runStop } from './run-reads.js';
 import { runFinish, runStart } from './runs.js';
@@ -111,6 +112,10 @@ export const OPERATIONS: readonly AnyOperation[] = [
   ideaUpdate,
   boardGet,
   boardAt,
+  programGet,
+  programProject,
+  programPreviewImport,
+  programSave,
   configGet,
   configSet,
   ticketCreate,

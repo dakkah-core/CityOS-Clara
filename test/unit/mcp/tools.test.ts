@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { isClaraError } from '../../../library/errors.js';
 import type { Ticket } from '../../../library/model/types.js';
+import { programGet, programProject } from '../../../library/ops/program.js';
 import { OPERATIONS, operationsFor } from '../../../library/ops/registry.js';
 import { PROMPTS } from '../../../mcp/prompts.js';
 import { guideMarkdown } from '../../../mcp/resources.js';
@@ -55,6 +56,15 @@ describe('the tools', () => {
     for (const op of OPERATIONS.filter((candidate) => used.has(candidate.name))) {
       expect(op.callers, op.name).toContain('agent');
     }
+  });
+
+  it('keeps the agent portfolio snapshot separate from the person-only projection', () => {
+    const project = TOOLS.find((tool) => tool.name === 'clara_project');
+    expect(programProject.callers).toEqual(['person']);
+    expect(programProject.doors).toEqual(['cli', 'rest', 'sdk']);
+    expect(operationsFor('mcp')).not.toContain(programProject);
+    expect(project?.operations).toContain(programGet);
+    expect(project?.operations).not.toContain(programProject);
   });
 
   it('read only when every operation they run reads', () => {

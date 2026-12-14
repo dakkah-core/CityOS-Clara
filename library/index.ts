@@ -292,6 +292,14 @@ export {
   viewSave,
 } from './ops/project.js';
 export { prList, ticketMerged } from './ops/prs.js';
+export { programGet, programPreviewImport, programProject, programSave } from './ops/program.js';
+export {
+  PROGRAM_PROJECTION_LIMIT,
+  programProjectionSchema,
+  projectedProgramItemSchema,
+  type ProgramProjection,
+  type ProjectedProgramItem,
+} from './program/projection.js';
 export type { AnyOperation } from './ops/registry.js';
 export { findOperation, OPERATIONS, operationsFor } from './ops/registry.js';
 export { routineList, routineRun } from './ops/routines.js';

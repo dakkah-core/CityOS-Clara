@@ -5,6 +5,63 @@ every claim in the README: a feature is "done" only when it has a test that runs
 
 Last updated for version **1.1.0** (2026-12-12). The brief's milestones ended with M11 on 2026-11-25.
 
+## Local Program tracker candidate
+
+The working tree adds an initial file-backed Program view and portfolio operations. This is a
+local development candidate, not an accepted release or complete CityOS tracker. It does not
+connect to the CityOS tracker master or establish a complete CityOS inventory. The parent status
+table below remains the dated upstream 1.1.0 report; it is not evidence that this candidate ran
+in upstream CI.
+
+- `program.get` reads `.clara/program/portfolio.json` for people and agents; an absent file
+  returns an empty, explicitly uninitialized portfolio. `clara program`, REST, SDK, and the
+  `program` section of `clara_project` expose the read. `program.save` is a person-only REST/SDK
+  whole-file write with a version check; agents cannot call it. Existing records and unsupported
+  extension fields are protected against removal by a save. See [the file format](FORMAT.md#program-portfolio).
+- `program.project` provides a read-only REST/SDK join against only the selected Clara board. It
+  keeps the board revision separate from the portfolio file tag, bounds the result at 200 recorded
+  items, displays canonical ticket fields without writing them back, and reports stale, unavailable,
+  malformed/foreign, ambiguous, missing and unreadable links. Focused isolated tests cover its config,
+  board-version, portfolio-tag, ticket-tag and unreadable-path freshness boundaries. The Program
+  editor locks shared ticket fields from the active draft link, resolves new/changed IDs in the
+  selected board before saving, restores original snapshots when an existing link is cleared and
+  re-entered, and preserves existing linked values exactly when other Program fields change. Six
+  isolated Playwright journeys cover the empty state, live-ticket display and keyboard navigation,
+  null/omitted snapshot preservation, link lock/unlock/resolve, missing-ticket refusal, two successive
+  saves on the same board after the projection refreshes, and archived-link disclosure. Axe found no
+  serious or critical violations. Ticket resolution and portfolio save are separate operations
+  without a ticket tag fence; a ticket edit between them may make the initial portfolio snapshot
+  stale, which the next projection reports. This is not a cross-board identity or atomic multi-file
+  snapshot. Screen-reader, mobile/RTL and other target acceptance remain pending. An earlier combined
+  test lost its `clara serve` connection while starting a second edit; the dedicated sequential-save
+  journey now passes after waiting for the refreshed editor, although the earlier transient
+  disconnect's cause is not established.
+- The initial web view has a bounded zoomable map, hierarchy, table and recorded-date schedule,
+  recorded source and relationship
+  details, and person-only editors for work items, sources and relationships. Progress is computed
+  from primary parent links only when inventories, weights and values are known; an empty or
+  partial board is not treated as a complete CityOS program. The page retains drafts across view
+  switches in page memory; it does not persist them across a browser reload.
+- The map reports its 200-node and 400-relationship drawing limits; it is not a complete Canvas
+  integration. The schedule reports a 150-item limit per displayed group and does not infer or
+  move dates. The separate pure ticket-to-program merge proposal in `library/program/tickets.ts`
+  remains unmounted in a user or agent workflow.
+- The view can export normalized portfolio JSON and review an import before applying it. The
+  `program.preview_import` operation checks the current file tag and reports conflicts without
+  writing; applying a valid candidate uses `program.save`. It is not an importer for arbitrary
+  CityOS data or a live tracker integration.
+- Ticket and planning context can include bounded, untrusted summaries for items explicitly linked
+  by `ticket_id`. This is context for existing agent workflows, not a new provider integration or
+  proof of a real AI run. A missing or unreadable portfolio does not invent related work.
+- Settings can edit the agent and model of an existing `clara work` routing rule with an optional
+  board-version check. This does not establish model availability or configure an OpenCodex or
+  direct-provider connection. Other existing routing controls are not all version-fenced.
+- Candidate checks live in `test/unit/program/`, `test/unit/ops/program.test.ts`,
+  `test/unit/web/program-*.test.ts`, `test/integration/cli-program.test.ts` and
+  `test/integration/program-context-plan.test.ts`. Test-file presence is not a pass: record actual
+  execution and its environment separately. The full suite, real provider/agent journeys, browser
+  acceptance, accessibility and production data integration are not established by this section.
+
 ## Built
 
 | Area | State | Proof |

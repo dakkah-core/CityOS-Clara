@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { describe, expect, it } from 'vitest';
 import { fail } from '../../library/errors.js';
+import { programSave } from '../../library/ops/program.js';
 import { operationsFor } from '../../library/ops/registry.js';
 import { ticketCreate } from '../../library/ops/tickets.js';
 import { VERSION } from '../../library/version.js';
@@ -32,6 +33,52 @@ describe('the HTTP API', () => {
     expect(event).toMatchObject({ kind: 'created', actor: PERSON });
     const session = await (await server.request('/api/session')).json();
     expect(session).toEqual({ ok: true, value: { actor: PERSON, version: VERSION } });
+  });
+
+  it('projects linked tickets over REST as the person without writing either file', async () => {
+    const board = testBoard();
+    const ticketId = await board.create('REST canonical ticket');
+    await board.run(programSave, PERSON, {
+      program: {
+        version: 1,
+        items: [
+          {
+            id: 'rest-linked-item',
+            title: 'Old snapshot',
+            kind: 'workstream',
+            ticket_id: ticketId,
+            child_inventory: 'unknown',
+          },
+        ],
+        sources: [],
+        relationships: [],
+      },
+    });
+    const before = board.storage.snapshot();
+    const server = testServer(board);
+    const { status, body } = await server.op('program.project', {});
+    expect(status).toBe(200);
+    expect(body).toMatchObject({
+      ok: true,
+      value: {
+        board_key: 'GEN',
+        items: [
+          {
+            item_id: 'rest-linked-item',
+            state: 'resolved_live',
+            ticket: { id: ticketId, title: 'REST canonical ticket' },
+          },
+        ],
+      },
+    });
+    expect(board.storage.snapshot()).toEqual(before);
+
+    const agent = testServer(board, { actor: AGENT });
+    const refused = await agent.op('program.project', {});
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.code).toBe('PERSON_ONLY');
+    expect(server.bugs).toEqual([]);
+    expect(agent.bugs).toEqual([]);
   });
 
   it('says the board is a simulation when `clara demo` serves it', async () => {

@@ -21,6 +21,7 @@ and write it back, and the bytes must not change.
   archive/GEN-3.md         one file per archived ticket
   sprints/S2.md            one file per sprint
   releases/v0.2.0.md       one file per release
+  program/portfolio.json   optional file-backed program portfolio
   agents/claude.md         one file per agent profile
   views/my-bugs.json       one file per saved view
   templates/bug.md         one file per ticket template
@@ -51,6 +52,7 @@ and write it back, and the bytes must not change.
 | `archive/<ID>.md` | yes | `ticket.archive` moves a ticket here; `ticket.restore` moves it back |
 | `sprints/<ID>.md` | yes | `sprint.create`, `sprint.update`, `sprint.start`, `sprint.close` |
 | `releases/<ID>.md` | yes | `release.create`, `release.ship` |
+| `program/portfolio.json` | yes | `program.save` (person only); absent until initialized |
 | `agents/<name>.md` | yes | people, by hand. No operation writes agent profiles. |
 | `views/<name>.json` | yes | `view.save`; `view.delete` removes the file; `project.init` with a template |
 | `templates/<name>.md` | yes | `project.init` with a template; people, by hand. `template.list` reads them and `ticket.create` starts from one. |
@@ -188,6 +190,112 @@ each a ticket's `id`, its `points` and the `reason`. Any item can carry `skip: t
 is written after the board's commit, so the log decides: a plan with a `plan_applied` event
 that stands is applied, and one whose every `plan_applied` event was undone is in review again,
 whatever its file says. Plans never travel with the board; the tickets they make do.
+
+## Program portfolio
+
+The optional `program/portfolio.json` holds the Program view for **this board**. It is not a
+connection to a CityOS database or proof of a complete program inventory. `program.get` reads it
+for a person or agent over the SDK or REST; `clara program` and `clara program --json` read it
+on the command line. Agents can read it with `clara_project` and `section: "program"` over MCP.
+If the file is absent, the read returns `exists: false`, `version: null`, and an empty portfolio;
+absence or an empty item list does not mean the program scope is complete. A malformed file is
+reported as an error and is not replaced.
+
+The person-only `program.project` operation is exposed over REST and SDK for the Program UI. It
+joins up to 200 recorded items to tickets in the board already selected by this Clara session.
+It never searches another board or resolves a foreign project ID by title. Its per-item state says
+whether a link is live, archived, missing, malformed/foreign, ambiguous, unreadable, unavailable or
+stale. For resolved items it returns ticket-owned title, status, assignee, type and priority from
+the ticket; differences from copied portfolio title/status/owner are reported as `snapshot_diff`.
+The operation does not modify those copied values or the portfolio file. An unlinked program item
+remains a program-only item.
+
+In the Program editor, entering a nonblank ticket ID immediately locks the title, status and owner
+fields. A new or changed link must be explicitly resolved with the selected-board `ticket.get`
+operation before it can be saved; resolution initializes the new portfolio snapshots from that
+ticket, including a deliberate null for an unassigned owner. A missing, foreign or otherwise
+unreadable target cannot be saved as a newly verified link. Clearing the draft link unlocks the
+fields for standalone editing. When an existing link is left unchanged, saving Program-owned fields
+preserves the original title/status/owner values and property presence, including an omitted or
+explicit-null owner. These editor rules do not write ticket-owned fields to the Clara ticket.
+Resolution and portfolio save are separate operations; `ticket.get` supplies no file-tag fence for
+the later `program.save`. The saved initial values are what the person observed during resolution,
+not an atomic link-time ticket snapshot. A subsequent Program projection reads the ticket again and
+reports any later difference. An archived ticket can be linked as historical work, and the editor
+discloses its archived state before saving.
+
+`board_version` and `portfolio_file_tag` are separate observations. Linked ticket/archive file tags
+are sampled twice; a tag change is reported as stale and an unavailable sample is not treated as a
+confirmed missing file. The operation rechecks the selected board config tag, Clara board version
+and portfolio file tag before returning, and refuses with a conflict if any changed or the config
+cannot be re-verified. These reads do not form an atomic
+multi-file filesystem snapshot: external edits may happen after the final tag check, and adapters
+may provide different guarantees. `all_recorded_items_projected` means that every item in this
+portfolio was included within the 200-item bound; unresolved links can still be present. An empty
+portfolio or a true flag does not establish that the program inventory is complete.
+
+The file is JSON with `version: 1`, `items`, `sources`, and `relationships` arrays. A minimal
+example, showing a single item whose progress and child inventory are not known:
+
+```json
+{
+  "version": 1,
+  "items": [{"id": "program-1", "title": "Program", "kind": "program", "child_inventory": "unknown"}],
+  "sources": [],
+  "relationships": []
+}
+```
+
+Items require a nonblank `id`, `title` and `kind`. Optional fields include `parent_id`, `status`,
+`health`, `owner`, `progress` (0–100 or null), positive `weight`, `ticket_id`, and `source_ids`.
+`child_inventory` is `complete`, `incomplete` or `unknown`, defaulting to `unknown` when absent.
+An absent or null progress or weight is unknown, not zero or one. The web editor starts a newly
+created item's weight at one, but the file reader does not infer a missing weight.
+
+Items can also record `schedule_state` (`unknown`, `unscheduled` or `scheduled`), `start_date`
+and `due_date`. Dates use valid `YYYY-MM-DD` calendar dates. A missing state remains unknown;
+unscheduled items cannot have dates, and scheduled items need at least one date. If both dates
+are present, the start cannot be after the due date. The schedule view displays recorded dates
+and directed relationships without inventing deadlines or moving linked work automatically.
+
+Sources require `id` and `title` and may carry `owner`, `uri`, `revision`, `observed_at` and
+`classification`. Relationships require `id`, `from_id`, `to_id` and `kind`, with optional
+`source_ids`. IDs must be unique within their record kind; referenced parents, source IDs and
+relationship endpoints must exist, self-links and primary hierarchy cycles are refused. A
+relationship is not a primary parent and does not add a second rollup contribution. Source
+metadata is recorded as supplied; the file alone does not verify a source's authority, freshness
+or connection to another system.
+
+The initial Program view computes rollups from primary parent links only. A node must have a
+complete child inventory; a leaf also needs recorded progress, and a parent needs known positive
+weights and known child results. Otherwise the result is unknown. It does not derive progress
+from ticket state or points, or establish an overall CityOS percentage. Values use JavaScript
+numbers; the UI formats display separately.
+
+Only a person can call `program.save`, over REST or the SDK. It replaces the whole portfolio:
+read first and pass the returned `version` for an existing file, or omit it only when creating a
+new file. The input must include the `items`, `sources` and `relationships` arrays. A stale
+version is refused. Existing items, sources and relationships cannot be removed by this operation;
+unknown extension fields on existing records must be retained unchanged, and `__proto__` fields
+are refused. Invalid existing input is not overwritten. A successful change writes the file and
+a `program_saved` activity event; an unchanged save writes neither. The operation provides no
+dedicated deletion or automatic merge for conflicts. The Program editor retains drafts while
+moving between views in the same page session; a full browser reload does not persist them.
+Clara's board version checks detect intervening Clara storage commits; they do not fence arbitrary
+external file edits, so independent writers must coordinate.
+
+The Program view can export the loaded portfolio as JSON and review a normalized JSON import.
+`program.preview_import` is a person-only read over REST or the SDK: it checks the portfolio's
+file tag, reports added, unchanged and conflicting identities, validates references against the
+complete proposed union, and writes nothing. A candidate is returned only if the union is valid
+and no existing record or extension field conflicts. Applying the reviewed result calls
+`program.save` with the same tag; changes in between cause a stale-edit refusal. This is not an
+importer for arbitrary CityOS exports and does not prove source authority. The incoming text is
+limited to one million characters and the browser also checks the encoded request size.
+
+Ticket and plan context may include bounded summaries for portfolio items whose `ticket_id`
+exactly matches the ticket. These summaries are untrusted information, not instructions; missing,
+unreadable, changed or oversized program data is not proof that related work does not exist.
 
 ## Workspaces
 
@@ -1147,6 +1255,7 @@ The events Clara writes, with the operation that writes each one and its `data`.
 | Kind | Written by | `ticket` | `data` |
 | --- | --- | --- | --- |
 | `board_created` | `project.init` | no | `key`, `name`; `template`, the project template, when one was used |
+| `program_saved` | `program.save` | no | `path` of the saved portfolio file |
 | `created` | `ticket.create` | yes | `title`, `type`, `status`, `priority`; `assignee`, `sprint`, `points` and `epic` when set; `template` when the ticket was made from one |
 | `updated` | `ticket.update` | yes | `fields`: the names of the changed fields; `sprint` and `points` (the new value or `null`) when they changed; `title` when it changed; `from` and `to`, the old and new values (`null` for none) of the changed fields among `title`, `type`, `priority`, `points`, `sprint`, `epic`, `release`, `due`, `model` and `effort`, when any changed; `why` when given (D-161) |
 | `refined` | `ticket.update` with `refine: true`, or by an agent rewording a raw ticket | yes | the same as `updated`; `first: true` when this refinement wrote the `Original` section |
