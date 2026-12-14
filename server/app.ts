@@ -17,6 +17,7 @@ import { attachmentAdd, readAttachment } from '../library/ops/attachments.js';
 import type { Result, Session } from '../library/ops/engine.js';
 import { execute } from '../library/ops/engine.js';
 import { findOperation } from '../library/ops/registry.js';
+import { parseActor } from '../library/model/ids.js';
 import { VERSION } from '../library/version.js';
 import type { Assets } from './assets.js';
 import {
@@ -34,6 +35,8 @@ import {
   UPLOAD_LIMIT,
 } from './http.js';
 import type { LiveBoard } from './live.js';
+import { ProgramAssistantService } from './assistant/service.js';
+import { ProviderFailure } from './assistant/provider.js';
 
 /** Who a request acts as, and on which board. */
 export interface Caller {
@@ -58,6 +61,8 @@ export interface AppOptions {
   live?: (caller: Caller) => LiveBoard;
   /** The local server's guards. An app that embeds Clara brings its own instead. */
   local?: LocalGuard;
+  /** Optional local model assistant. It is mounted only when the same local guards are present. */
+  assistant?: ProgramAssistantService;
   /** What the page says on every screen when the board is a simulation, as `clara demo`'s is. */
   simulation?: string;
   /**
@@ -111,6 +116,44 @@ function refuse(c: Context, refusal: Refusal): Response {
     return c.json({ ok: false, error: { code: refusal, message, hint } }, status);
   }
   return c.text(`${message}\n${hint}\n`, status);
+}
+
+function assistantError(error: unknown): { code: string; message: string; status: number } {
+  if (error instanceof ProviderFailure) {
+    const status =
+      error.code === 'PROVIDER_BAD_REQUEST'
+        ? 400
+        : error.code === 'PROVIDER_STALE_CONTEXT'
+          ? 409
+        : error.code === 'PROVIDER_AUTH'
+          ? 502
+          : error.code === 'PROVIDER_RATE_LIMIT'
+            ? 429
+            : error.code === 'PROVIDER_MODEL_UNAVAILABLE'
+              ? 409
+              : error.code === 'PROVIDER_TIMEOUT'
+                ? 504
+                : error.code === 'PROVIDER_CANCELLED'
+                  ? 499
+                  : error.code === 'PROVIDER_PROTOCOL'
+                    ? 502
+                    : error.code === 'PROVIDER_OUTPUT_LIMIT'
+                      ? 413
+                      : 503;
+    return { code: error.code, message: error.message, status };
+  }
+  if (error instanceof Error && error.message.startsWith('The local model preference')) {
+    return { code: 'LOCAL_PREFERENCE_UNAVAILABLE', message: error.message, status: 409 };
+  }
+  return {
+    code: 'ASSISTANT_UNAVAILABLE',
+    message: 'Clara could not complete the assistant request.',
+    status: 503,
+  };
+}
+
+function assistantEvent(type: string, value: unknown): Uint8Array {
+  return new TextEncoder().encode(`event: ${type}\ndata: ${JSON.stringify(value)}\n\n`);
 }
 
 export function createApp(options: AppOptions): Hono {
@@ -180,9 +223,114 @@ export function createApp(options: AppOptions): Hono {
         ...(options.home !== undefined && { workspace: options.home.name }),
         ...(options.projects !== undefined && { projects: true }),
         ...(options.folder !== undefined && { folder: options.folder }),
+        ...(local !== undefined && options.assistant !== undefined && { assistant: true }),
       },
     });
   });
+
+  // Provider access is deliberately absent from hosted, embedded, and static apps. In the
+  // local server it also inherits the Host/key/same-origin middleware above.
+  if (local !== undefined && options.assistant !== undefined) {
+    const assistant = options.assistant;
+    const person = async (request: Request): Promise<Caller> => {
+      const caller = await options.caller(request);
+      if (parseActor(caller.actor).kind !== 'person') {
+        throw fail(
+          'PERSON_ONLY',
+          'Only a person can use the local model assistant.',
+          'Ask a person on the team to choose a model and request a proposal.',
+        );
+      }
+      return caller;
+    };
+
+    api.get('/assistant/status', async (c) => {
+      await person(c.req.raw);
+      return c.json({ ok: true, value: await assistant.status(c.req.raw.signal) });
+    });
+
+    api.post('/assistant/preference', async (c) => {
+      if (!isJson(c.req.header('content-type'))) return refuse(c, 'NOT_JSON');
+      const text = await readBody(c.req.raw, 8 * 1024);
+      if (text === undefined) return refuse(c, 'TOO_LARGE');
+      let input: unknown;
+      try {
+        input = JSON.parse(text);
+      } catch {
+        return refuse(c, 'BAD_JSON');
+      }
+      const caller = await person(c.req.raw);
+      if (
+        typeof input !== 'object' ||
+        input === null ||
+        Array.isArray(input) ||
+        Object.keys(input).some((key) => !['model', 'expected_tag'].includes(key)) ||
+        typeof (input as { model?: unknown }).model !== 'string' ||
+        ((input as { expected_tag?: unknown }).expected_tag !== null &&
+          typeof (input as { expected_tag?: unknown }).expected_tag !== 'string')
+      ) {
+        return c.json({ ok: false, error: { code: 'INVALID_INPUT', message: 'Choose a listed OpenCodex model.' } }, 400);
+      }
+      const model = (input as { model: string }).model;
+      const expectedTag = (input as { expected_tag: string | null }).expected_tag;
+      try {
+        const value = await assistant.chooseModel(model, expectedTag, c.req.raw.signal);
+        return c.json({ ok: true, value });
+      } catch (error) {
+        const safe = assistantError(error);
+        return c.json({ ok: false, error: { code: safe.code, message: safe.message } }, safe.status as 400);
+      }
+    });
+
+    api.post('/assistant/program', async (c) => {
+      if (!isJson(c.req.header('content-type'))) return refuse(c, 'NOT_JSON');
+      const text = await readBody(c.req.raw, 8 * 1024);
+      if (text === undefined) return refuse(c, 'TOO_LARGE');
+      let input: unknown;
+      try {
+        input = JSON.parse(text);
+      } catch {
+        return refuse(c, 'BAD_JSON');
+      }
+      const caller = await person(c.req.raw);
+      const abort = new AbortController();
+      const cancel = () => abort.abort();
+      if (c.req.raw.signal.aborted) abort.abort();
+      else c.req.raw.signal.addEventListener('abort', cancel, { once: true });
+      const iterator = assistant.program(caller, input, abort.signal)[Symbol.asyncIterator]();
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          try {
+            const next = await iterator.next();
+            if (next.done) {
+              controller.close();
+              return;
+            }
+            controller.enqueue(assistantEvent(next.value.type, next.value));
+          } catch (error) {
+            if (!abort.signal.aborted) {
+              const safe = assistantError(error);
+              controller.enqueue(encoder.encode(`event: error\ndata: ${JSON.stringify({ type: 'error', code: safe.code, message: safe.message })}\n\n`));
+            }
+            controller.close();
+          }
+        },
+        async cancel() {
+          abort.abort();
+          c.req.raw.signal.removeEventListener('abort', cancel);
+          await iterator.return?.(undefined);
+        },
+      });
+      return new Response(stream, {
+        headers: {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-store',
+          'X-Accel-Buffering': 'no',
+        },
+      });
+    });
+  }
 
   api.get('/home', async (c) => {
     const caller = await options.caller(c.req.raw);

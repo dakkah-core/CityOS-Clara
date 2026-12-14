@@ -948,6 +948,8 @@ test('saved Program views reapply current route state and expose invalid files w
   await board.open(page, 'program');
   const savedViews = page.getByText('Saved Program views', { exact: true });
   await savedViews.click();
+  await expect(page.getByText(/shared with anyone who can read this board/)).toBeVisible();
+  await expect(page.getByText(/reads the current Program projection separately/)).toBeVisible();
   const diagnostics = page.getByRole('list', { name: 'Saved Program view diagnostics' });
   await expect(diagnostics).toContainText('not a slug.json');
   await expect(

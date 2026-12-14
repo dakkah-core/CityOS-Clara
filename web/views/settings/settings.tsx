@@ -33,6 +33,7 @@ import {
   withPerson,
 } from './facts.js';
 import { latest, Row, Section, save, usePending } from './parts.js';
+import { ModelProviderSettings } from './model-provider.js';
 
 /** Fetched the first time Settings is shown: most visits never touch it. */
 const BrowserAlerts = lazy(() => import('./alerts.js').then((m) => m.BrowserAlerts));
@@ -473,6 +474,9 @@ export function SettingsView() {
       <Checks clara={clara} config={config} locked={locked} />
       <Runs clara={clara} config={config} locked={locked} />
       <Routing clara={clara} config={config} locked={locked} />
+      {!locked && store.assistantEnabled.value && store.assistantStatus !== undefined ? (
+        <ModelProviderSettings />
+      ) : null}
       <Limits clara={clara} config={config} locked={locked} />
       <Routines clara={clara} />
       {clara.store.readOnly === undefined ? <BrowserAlerts clara={clara} /> : null}

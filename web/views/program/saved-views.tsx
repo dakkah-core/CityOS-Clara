@@ -138,9 +138,10 @@ export function SavedProgramViews({
       ) : (
         <>
           <p class={css.muted}>
-            Presets save the current query and optional Table sort in this board’s separate Program
-            view folder. Applying one rechecks the current Program projection; results and ticket
-            facts are never saved. Ticket saved views are unchanged.
+            Presets are shared with anyone who can read this board; boards shared through Git carry
+            these definitions with the board files. Applying uses the definition last checked at{' '}
+            <code>{reading.observed_at}</code> and reads the current Program projection separately.
+            Results and ticket facts are never saved. Ticket saved views are unchanged.
           </p>
           {reading.views.length === 0 ? (
             <p class={css.muted}>No readable saved Program views.</p>

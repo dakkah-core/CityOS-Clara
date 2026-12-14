@@ -74,6 +74,14 @@
 .muted {
   color: var(--clara-text-2);
 }
+.assistantContext {
+  max-height: 20rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, monospace;
+  font-size: 0.875em;
+}
 .list {
   padding-inline-start: var(--clara-space-4);
 }

@@ -1068,7 +1068,7 @@ Search Program records and checked selected-board ticket facts.
 clara program search [query...] [flags]
 ```
 
-Uses the same Program fields and unknown-result rules as the Program view. Terms are ANDed; quote phrases. Fields: program.id, program.title, program.kind, program.status, program.health, program.owner, program.progress, program.progress_recorded, program.schedule, program.source, program.relationship, ticket.id, ticket.title, ticket.type, ticket.status, ticket.priority and ticket.assignee. program.progress is the effective full-scope rollup; program.progress_recorded is the saved input. Program facts search all loaded records; current ticket facts are checked only in the bounded selected-board projection, with unresolved candidates reported as unknown. Query text is limited to 2,000 characters. This person-only command is separate from clara program, clara program project and ticket saved views. Use --view to run a saved Program preset; a positional query and --view cannot be combined. Results keep portfolio order; preset Table sorting is not applied by CLI. --limit bounds displayed matches and unknown candidates separately.
+Uses the same Program fields and unknown-result rules as the Program view. Terms are ANDed; quote phrases. Fields: program.id, program.title, program.kind, program.status, program.health, program.owner, program.progress, program.progress_recorded, program.schedule, program.source, program.relationship, ticket.id, ticket.title, ticket.type, ticket.status, ticket.priority and ticket.assignee. program.progress is the effective full-scope rollup; program.progress_recorded is the saved input. Program facts search all loaded records; current ticket facts are checked only in the bounded selected-board projection, with unresolved candidates reported as unknown. Query text is limited to 2,000 characters. This person-only command is separate from clara program, clara program project and ticket saved views. Use --view to run a board-shared Program preset; a positional query and --view cannot be combined. The preset definition is read first and the current projection is read separately, so their revisions are not one atomic snapshot. Results keep portfolio order; preset Table sorting is not applied by CLI. --limit bounds displayed matches and unknown candidates separately.
 
 | Flag | What it does |
 | --- | --- |
@@ -1959,7 +1959,7 @@ List saved Program query presets.
 clara program view list [flags]
 ```
 
-Lists up to 100 versioned Program views from this board. These are separate from ticket views and are not included in static exports.
+Lists up to 100 board-shared versioned Program views from this board. Anyone who can read the board can read these definitions; they are separate from ticket views and are not included in static exports.
 
 | Flag | What it does |
 | --- | --- |
@@ -1980,7 +1980,7 @@ Save the current Program query as a named preset.
 clara program view save <name> [query...] [flags]
 ```
 
-Saves a Program query and optional Table sort in a versioned file separate from ticket saved views. An empty query means all recorded Program items. Use --sort key[:asc|desc] to save a Table sort; no query results or ticket facts are saved. This person-only preset is reevaluated on the current Program projection when applied in the Web view.
+Saves a board-shared Program query and optional Table sort in a versioned file separate from ticket saved views. Anyone who can read the board can read the preset definition. An empty query means all recorded Program items. Use --sort key[:asc|desc] to save a Table sort; no query results or ticket facts are saved. This person-only preset is reevaluated on the current Program projection when applied in the Web view.
 
 | Flag | What it does |
 | --- | --- |

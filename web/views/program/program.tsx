@@ -30,6 +30,7 @@ import { hierarchyProgramForSelection, mapItemsForSelection, selectProgramItems 
 import { ProgramSchedule } from './schedule.js';
 import { SavedProgramViews } from './saved-views.js';
 import { dateMillis } from './schedule-facts.js';
+import { ProgramAssistant } from './assistant.js';
 import {
   nextProgramTableSort,
   type ProgramTableSortKey,
@@ -1197,6 +1198,12 @@ function Workspace({
                   })}
                 </ul>
               )}
+              <ProgramAssistant
+                reading={reading}
+                item={item}
+                enabled={canSave && !editing && !transferActive}
+                refresh={refresh}
+              />
             </>
           )}
         </aside>

@@ -410,6 +410,7 @@ describe('the file-backed program through the CLI and MCP', () => {
         view: { name: string; query: string; sort?: { key: string; direction: string } };
       }>;
       diagnostics: Array<{ file_name: string; state: string }>;
+      observed_at: string;
     };
     expect(listed.views).toMatchObject([
       {
@@ -425,7 +426,13 @@ describe('the file-backed program through the CLI and MCP', () => {
     const viaPreset = JSON.parse(
       await s.ok(['program', 'search', '--view', 'unresolved-ticket-filter', '--json']),
     ) as {
-      saved_view: { name: string; sort_applied: boolean; sort: { key: string; direction: string } };
+      saved_view: {
+        name: string;
+        observed_at: string;
+        sort_applied: boolean;
+        sort: { key: string; direction: string };
+      };
+      board: { observed_at: string };
       results: { known_matches: number; unknown_candidates: number };
       matches: unknown[];
       unknown_items: Array<{ item_id: string; reasons: unknown[] }>;
@@ -437,9 +444,12 @@ describe('the file-backed program through the CLI and MCP', () => {
     };
     expect(viaPreset.saved_view).toMatchObject({
       name: 'unresolved-ticket-filter',
+      observed_at: expect.any(String),
       sort: { key: 'title', direction: 'desc' },
       sort_applied: false,
     });
+    expect(viaPreset.board.observed_at).toEqual(expect.any(String));
+    expect(listed.observed_at).toEqual(expect.any(String));
     expect(viaPreset.results).toEqual(raw.results);
     expect(viaPreset.matches).toEqual(raw.matches);
     expect(viaPreset.unknown_items).toEqual(raw.unknown_items);
@@ -448,6 +458,11 @@ describe('the file-backed program through the CLI and MCP', () => {
       item_id: 'linked-unresolved',
       reasons: [{ kind: 'ticket', state: 'missing' }],
     });
+    const viaPresetText = await s.ok(['program', 'search', '--view', 'unresolved-ticket-filter']);
+    expect(viaPresetText).toMatch(
+      /Using saved Program view unresolved-ticket-filter as read at [^;]+; the current Program projection is read separately/,
+    );
+    expect(viaPresetText).toMatch(/Program search .* observed [0-9TZ:.+-]+/);
 
     const conflict = await s.clara([
       'program',

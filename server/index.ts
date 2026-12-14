@@ -10,6 +10,7 @@ import type { Session } from '../library/ops/engine.js';
 import { type AppOptions, createApp } from './app.js';
 import type { Assets } from './assets.js';
 import { type LiveBoard, liveBoard } from './live.js';
+import type { ProgramAssistantService } from './assistant/service.js';
 
 export { type AppOptions, type Caller, createApp, type LocalGuard } from './app.js';
 export { findWebBuild, loadAssets } from './assets.js';
@@ -46,6 +47,8 @@ export interface StartOptions {
   projects?: AppOptions['projects'];
   /** The board's folder on this machine (AppOptions.folder). */
   folder?: string;
+  /** Optional model assistant, mounted only with the local server's guards. */
+  assistant?: ProgramAssistantService;
   onBug?(error: unknown): void;
 }
 
@@ -79,6 +82,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
     ...(options.home === undefined ? {} : { home: options.home }),
     ...(options.projects === undefined ? {} : { projects: options.projects }),
     ...(options.folder === undefined ? {} : { folder: options.folder }),
+    ...(options.assistant === undefined ? {} : { assistant: options.assistant }),
     ...(options.onBug === undefined ? {} : { onBug: options.onBug }),
   });
   const server = createAdaptorServer({ fetch: app.fetch });

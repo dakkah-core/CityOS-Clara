@@ -4,6 +4,11 @@
  * Views never fetch; they go through a client, so they run the same under either.
  */
 import type { z } from 'zod';
+import type {
+  AssistantStatus,
+  AssistantStreamEvent,
+  ProgramScheduleProposal,
+} from '../../library/assistant/types.js';
 import type { BoardValue, Patch } from '../../library/model/patch.js';
 import type { ChatAgent, Event } from '../../library/model/types.js';
 import type { ticketChanges, ticketReview } from '../../library/ops/context.js';
@@ -175,6 +180,8 @@ export interface Session {
   projects?: boolean;
   /** Set by `clara serve`: the board's folder on this machine, for Open in Obsidian. */
   folder?: string;
+  /** Set only when the guarded local server exposes its optional assistant API. */
+  assistant?: boolean;
 }
 
 /** One ticket on the workspace's home. Text from the board, so shown as plain text. */
@@ -240,4 +247,22 @@ export interface ClaraClient {
    * with the key; only a served board has its attachments.
    */
   attachment?(path: string): Promise<string>;
+  /** Local `clara serve` only; hosted and snapshot clients do not offer a model provider. */
+  assistantStatus?(signal?: AbortSignal): Promise<AssistantStatus>;
+  saveAssistantPreference?(model: string, expectedTag: string | null): Promise<AssistantStatus>;
+  assistantProgram?(
+      input: {
+        item_id: string;
+        question: string;
+        expected_board_key: string;
+        expected_board_version: string;
+        expected_portfolio_file_tag: string | null;
+        expected_model: string;
+        expected_preference_tag: string | null;
+        acknowledged: true;
+      },
+    signal: AbortSignal,
+  ): AsyncGenerator<AssistantStreamEvent>;
 }
+
+export type { AssistantStatus, AssistantStreamEvent, ProgramScheduleProposal };

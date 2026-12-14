@@ -180,6 +180,8 @@ export function createStore(client: ClaraClient, options: StoreOptions = {}) {
   const folder: Signal<string | undefined> = signal(undefined);
   /** Whether the server lists every Clara project on this machine (D-166). */
   const machine: Signal<boolean> = signal(false);
+  /** True only when this served page has the guarded, local-only assistant endpoints. */
+  const assistantEnabled: Signal<boolean> = signal(false);
   const events: Signal<readonly Event[]> = signal([]);
   const toasts: Signal<readonly Toast[]> = signal([]);
   const announcement: Signal<string> = signal('');
@@ -518,6 +520,7 @@ export function createStore(client: ClaraClient, options: StoreOptions = {}) {
         workspace.value = session.workspace;
         folder.value = session.folder;
         machine.value = session.projects === true && client.projects !== undefined;
+        assistantEnabled.value = session.assistant === true;
       },
       (error: unknown) => {
         const refusal = asRefusal(error);
@@ -668,6 +671,7 @@ export function createStore(client: ClaraClient, options: StoreOptions = {}) {
         ? Promise.reject(new Error('This board is in no workspace.'))
         : client.home(),
     machine,
+    assistantEnabled,
     /** Every Clara project on this machine; refused by a board that knows of no other. */
     projects: (): Promise<ProjectCard[]> =>
       client.projects === undefined
@@ -680,6 +684,9 @@ export function createStore(client: ClaraClient, options: StoreOptions = {}) {
         : client.openProject(board),
     /** An address to show an attachment from; none on a board that has no server. */
     attachment: client.attachment?.bind(client),
+    assistantStatus: client.assistantStatus?.bind(client),
+    saveAssistantPreference: client.saveAssistantPreference?.bind(client),
+    assistantProgram: client.assistantProgram?.bind(client),
     events,
     toasts,
     announcement,

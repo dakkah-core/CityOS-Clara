@@ -778,7 +778,13 @@ const PROGRAM_SEARCH_MAX_LIMIT = 200;
 const programSearch: Custom = async (context, input) => {
   let query = typeof input.query === 'string' ? input.query : '';
   const requestedView = typeof input.view === 'string' ? input.view.trim() : '';
-  let selectedView: { name: string; sort?: { key: string; direction: 'asc' | 'desc' } } | undefined;
+  let selectedView:
+    | {
+        name: string;
+        observed_at: string;
+        sort?: { key: string; direction: 'asc' | 'desc' };
+      }
+    | undefined;
   if (requestedView !== '') {
     if (query.trim() !== '') {
       throw fail(
@@ -793,6 +799,7 @@ const programSearch: Custom = async (context, input) => {
         tag: string;
       }>;
       diagnostics: Array<{ file_name: string; state: string; message: string }>;
+      observed_at: string;
     }>(context, 'program.view.list', { name: requestedView });
     const entry = listed.views.find((candidate) => candidate.view.name === requestedView);
     if (entry === undefined) {
@@ -829,6 +836,7 @@ const programSearch: Custom = async (context, input) => {
     query = entry.view.query;
     selectedView = {
       name: entry.view.name,
+      observed_at: listed.observed_at,
       ...(entry.view.sort === undefined ? {} : { sort: entry.view.sort }),
     };
   }
@@ -927,6 +935,7 @@ const programSearch: Custom = async (context, input) => {
       : {
           saved_view: {
             name: selectedView.name,
+            observed_at: selectedView.observed_at,
             sort: selectedView.sort ?? null,
             sort_applied: false,
           },
@@ -966,7 +975,7 @@ const programSearch: Custom = async (context, input) => {
     ...(selectedView === undefined
       ? []
       : [
-          `Using saved Program view ${oneLine(selectedView.name)}${selectedView.sort === undefined ? '' : `; stored Table sort ${selectedView.sort.key}:${selectedView.sort.direction} is not applied in CLI output`}.`,
+          `Using saved Program view ${oneLine(selectedView.name)} as read at ${oneLine(selectedView.observed_at)}; the current Program projection is read separately${selectedView.sort === undefined ? '' : `; stored Table sort ${selectedView.sort.key}:${selectedView.sort.direction} is not applied in CLI output`}.`,
         ]),
     `Program search on ${oneLine(projection.board_key)} at board revision ${oneLine(projection.board_version)}; observed ${oneLine(projection.observed_at)}.`,
     `${knownRows.length} confirmed matches (${shownMatches.length} shown, ${knownRows.length - shownMatches.length} omitted); ${unknownItems.length} unknown candidates (${shownUnknown.length} shown, ${unknownItems.length - shownUnknown.length} omitted).`,

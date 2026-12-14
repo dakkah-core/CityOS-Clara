@@ -579,7 +579,7 @@ export const programViewList = defineOperation({
   name: 'program.view.list',
   title: 'List saved Program views',
   description:
-    'Lists up to 100 versioned Program query presets from `program/views/`. Ticket saved views remain separate.',
+    'Lists up to 100 board-shared versioned Program query presets from `program/views/`, rechecking their path/tag set before returning. Applying a preset and reading a Program projection are separate observations. Ticket saved views remain separate.',
   input: z.strictObject({ name: slugSchema.optional() }),
   output: z.object({
     views: z.array(programViewEntryOut),

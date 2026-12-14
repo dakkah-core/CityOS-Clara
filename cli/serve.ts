@@ -28,6 +28,8 @@ import { brainPull } from '../library/ops/brain.js';
 import { execute } from '../library/ops/engine.js';
 import type { AppOptions } from '../server/app.js';
 import { findWebBuild, loadAssets, type RunningServer, startServer } from '../server/index.js';
+import { openCodexFromEnv } from '../server/assistant/open-codex.js';
+import { ProgramAssistantService } from '../server/assistant/service.js';
 import { markProject } from './cache.js';
 import { type Context, contextIn } from './run.js';
 import { boardSyncer } from './sync.js';
@@ -249,6 +251,10 @@ async function serveBoard(
     ...(await workspaceHomeOf(context, actor, session.env)),
     ...(projects !== undefined && { projects }),
     folder: context.place.dir,
+    assistant: new ProgramAssistantService(
+      openCodexFromEnv(context.io.env),
+      claraHome(context.io.env),
+    ),
     onBug: (error) =>
       context.io.stderr(
         `clara serve hit a bug, and carried on: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,

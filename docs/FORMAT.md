@@ -54,7 +54,7 @@ and write it back, and the bytes must not change.
 | `sprints/<ID>.md` | yes | `sprint.create`, `sprint.update`, `sprint.start`, `sprint.close` |
 | `releases/<ID>.md` | yes | `release.create`, `release.ship` |
 | `program/portfolio.json` | yes | `program.save` (person only); absent until initialized |
-| `program/views/<name>.json` | yes | `program.view.save` and `program.view.delete` (person only); `program.view.list` reads at most 100 files |
+| `program/views/<name>.json` | yes | Board-shared Program presets; `program.view.save` and `program.view.delete` (person only); `program.view.list` reads at most 100 files |
 | `agents/<name>.md` | yes | people, by hand. No operation writes agent profiles. |
 | `views/<name>.json` | yes | `view.save`; `view.delete` removes the file; `project.init` with a template |
 | `templates/<name>.md` | yes | `project.init` with a template; people, by hand. `template.list` reads them and `ticket.create` starts from one. |
@@ -93,6 +93,10 @@ activity/*.jsonl merge=union
   `board.get` or the current static snapshot. Files in sub-folders and files with another name
   are not part of their record collections. `attachments/` is not read with the board: an
   attachment is read only when someone asks for it.
+- Program view presets are board-level definitions visible to anyone who can read the board. If
+  the board is shared through Git, these files are shared with its `.clara/` data. Applying a
+  preset and reading the current Program projection are separate observations, not one atomic
+  read of the preset and its results.
 - A file's name must match the id or name inside it: `tickets/GEN-12.md` holds `id: GEN-12`,
   and `agents/claude.md` holds `name: claude`. A file whose name does not match is reported as
   a problem and left out.

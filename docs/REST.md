@@ -284,7 +284,7 @@ It takes an empty object, `{}`.
 
 ### program.view.list
 
-**List saved Program views.** Lists up to 100 versioned Program query presets from `program/views/`. Ticket saved views remain separate.
+**List saved Program views.** Lists up to 100 board-shared versioned Program query presets from `program/views/`, rechecking their path/tag set before returning. Applying a preset and reading a Program projection are separate observations. Ticket saved views remain separate.
 
 `POST /api/ops/program.view.list`. Reads only. Only a person may call it, as the local server does.
 

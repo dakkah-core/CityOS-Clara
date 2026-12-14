@@ -10,6 +10,7 @@ export const SETTINGS_SECTIONS = [
   { id: 'settings-limits', title: 'Limits and automations', keywords: 'wip work in progress' },
   { id: 'settings-runs', title: 'Agent runs', keywords: 'conductor base branch setup' },
   { id: 'settings-routing', title: 'Routing', keywords: 'agent model route' },
+  { id: 'settings-model-provider', title: 'Model provider', keywords: 'opencodex AI inference' },
   { id: 'settings-routines', title: 'Routines', keywords: 'recurring schedule' },
   { id: 'settings-agents', title: 'Agent profiles', keywords: 'claude codex gemini' },
   { id: 'settings-setup', title: 'Set up an agent', keywords: 'install mcp plugin' },
