@@ -200,7 +200,7 @@ describe('what the source can reach (D15)', () => {
     }
   });
 
-  it('reaches the network only from the hosted board, to GitHub, and the webhooks a board names', () => {
+  it('reaches the network only from the hosted board, local OpenCodex, GitHub and named webhooks', () => {
     // The hosted board keeps the board in a repository through GitHub's API (M8): the GitHub
     // storage adapter and the hosted server hold the network, and each is handed it by
     // whoever runs the hosted board. The CLI and MCP reach it in one file, cli/notify.ts, and
@@ -210,6 +210,7 @@ describe('what the source can reach (D15)', () => {
     expect(reaching.sort()).toEqual([
       webhooks,
       join('library', 'storage', 'github.ts'),
+      join('server', 'assistant', 'open-codex.ts'),
       join('server', 'hosted.ts'),
     ]);
     const code = (path: string) =>
@@ -226,7 +227,10 @@ describe('what the source can reach (D15)', () => {
       );
       expect(addresses.length, path).toBeGreaterThan(0);
       for (const address of addresses) {
-        expect(['https://api.github.com', 'https://github.com'], path).toContain(address);
+        expect(
+          ['https://api.github.com', 'https://github.com', 'http://127.0.0.1:10100'],
+          path,
+        ).toContain(address);
       }
     }
     // Nothing the CLI or the MCP server loads can reach them, not even through the SDK's

@@ -61,21 +61,28 @@ export function ModelProviderSettings() {
       intro="Choose the model used for explicit Program assistant requests on this machine. This is separate from Routing, which selects a coding agent CLI."
     >
       <p class="settings-note">
-        Clara connects through the local OpenCodex gateway. OpenCodex manages its upstream
-        provider credentials; Clara stores only your model choice in machine-local settings.
-        The selected Program item and question are sent to the gateway when you ask. Direct API
-        providers are not configured in this Clara version.
+        Clara connects through the local OpenCodex gateway. OpenCodex manages its upstream provider
+        credentials; Clara stores only your model choice in machine-local settings. The selected
+        Program item and question are sent to the gateway when you ask. Direct API providers are not
+        configured in this Clara version.
       </p>
       {loading ? <p role="status">Checking the local OpenCodex model list…</p> : null}
       {status?.unavailable ? (
         <p role="alert" class="settings-error">
-          {status.unavailable.message} OpenCodex is optional; board and Program views remain available.
+          {status.unavailable.message} OpenCodex is optional; board and Program views remain
+          available.
         </p>
       ) : null}
       {status?.preference_error ? (
-        <p role="alert" class="settings-error">{status.preference_error.message}</p>
+        <p role="alert" class="settings-error">
+          {status.preference_error.message}
+        </p>
       ) : null}
-      {error ? <p role="alert" class="settings-error">{error}</p> : null}
+      {error ? (
+        <p role="alert" class="settings-error">
+          {error}
+        </p>
+      ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {status?.available ? (
         <div class="settings-row">
@@ -84,7 +91,8 @@ export function ModelProviderSettings() {
               OpenCodex model
             </label>
             <p class="settings-help" id="settings-model-provider-model-help">
-              The model is rechecked before each request. If it disappears, Clara sends no Program context.
+              The model is rechecked before each request. If it disappears, Clara sends no Program
+              context.
             </p>
           </div>
           <div class="settings-row-field">
@@ -98,14 +106,25 @@ export function ModelProviderSettings() {
             >
               <option value="">Choose a model</option>
               {status.models.map((choice) => (
-                <option key={choice.id} value={choice.id}>{choice.label}</option>
+                <option key={choice.id} value={choice.id}>
+                  {choice.label}
+                </option>
               ))}
             </select>
             <div class="settings-add">
-              <Button size="sm" disabled={loading || saving || model === ''} onClick={() => void save()}>
+              <Button
+                size="sm"
+                disabled={loading || saving || model === ''}
+                onClick={() => void save()}
+              >
                 {saving ? 'Saving…' : 'Save model choice'}
               </Button>
-              <Button size="sm" kind="quiet" disabled={loading || saving} onClick={() => void load()}>
+              <Button
+                size="sm"
+                kind="quiet"
+                disabled={loading || saving}
+                onClick={() => void load()}
+              >
                 Refresh model list
               </Button>
             </div>
@@ -116,7 +135,9 @@ export function ModelProviderSettings() {
         <p role="status">OpenCodex answered, but did not list an available model.</p>
       ) : null}
       {status?.available && status.selected_model === null ? (
-        <p role="status">No model is selected yet. Choose one before asking the Program assistant.</p>
+        <p role="status">
+          No model is selected yet. Choose one before asking the Program assistant.
+        </p>
       ) : null}
     </Section>
   );

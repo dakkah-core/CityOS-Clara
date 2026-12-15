@@ -5,17 +5,17 @@ import {
   programAssistantModelContext,
   programAssistantSources,
 } from '../../../library/assistant/context.js';
-import type { ProgramItem } from '../../../library/program/model.js';
 import type {
   AssistantDisclosure,
   AssistantStatus,
   AssistantStreamEvent,
   ProgramScheduleProposal,
 } from '../../../library/assistant/types.js';
+import type { ProgramItem } from '../../../library/program/model.js';
 import { Button } from '../../components/ui.js';
+import { useClara } from '../../state/context.js';
 import { formatRoute } from '../../state/router.js';
 import { isRefusal } from '../../state/store.js';
-import { useClara } from '../../state/context.js';
 import type { ProgramReading } from './drafts.js';
 import css from './program.module.css';
 
@@ -137,9 +137,10 @@ export function ProgramAssistant({
 
   const plannedDisclosure =
     status === undefined ? undefined : expectedDisclosure(status, reading, item, question.trim());
-  const consentFingerprint = plannedDisclosure === undefined
-    ? undefined
-    : JSON.stringify({ disclosure: plannedDisclosure, question: question.trim() });
+  const consentFingerprint =
+    plannedDisclosure === undefined
+      ? undefined
+      : JSON.stringify({ disclosure: plannedDisclosure, question: question.trim() });
   const confirmed = consentFingerprint !== undefined && confirmedFingerprint === consentFingerprint;
   const selectedModelAvailable =
     status?.selected_model !== null &&
@@ -191,7 +192,9 @@ export function ProgramAssistant({
         if (event.type === 'disclosure') {
           if (!sameObservation(plannedDisclosure, event.disclosure)) {
             active.abort();
-            throw new Error('The Program context changed before the request. Refresh the Program view, review the disclosure and ask again.');
+            throw new Error(
+              'The Program context changed before the request. Refresh the Program view, review the disclosure and ask again.',
+            );
           }
           setDisclosure(event.disclosure);
         } else if (event.type === 'text_delta') {
@@ -251,7 +254,9 @@ export function ProgramAssistant({
         current.board_version !== proposal.board_version ||
         current.portfolio_file_tag !== proposal.portfolio_file_tag
       ) {
-        throw new Error('The selected item or portfolio changed. The proposal was discarded; refresh and ask again.');
+        throw new Error(
+          'The selected item or portfolio changed. The proposal was discarded; refresh and ask again.',
+        );
       }
       const next: ProgramReading['program'] = {
         ...current.program,
@@ -284,7 +289,9 @@ export function ProgramAssistant({
       setProposal(undefined);
       setPendingProposal(undefined);
       setReviewConfirmed(false);
-      setError(`${safeError(cause)} The proposal is no longer available; refresh and create a new one before applying.`);
+      setError(
+        `${safeError(cause)} The proposal is no longer available; refresh and create a new one before applying.`,
+      );
     } finally {
       setBusy(false);
     }
@@ -304,31 +311,49 @@ export function ProgramAssistant({
       <h4 id={`program-assistant-${item.id}`}>Program assistant</h4>
       <p class={css.muted}>
         A local OpenCodex request can route to its configured upstream model provider. Any schedule
-        change is only a draft for this recorded Program portfolio; it is not a CityOS baseline commitment.
+        change is only a draft for this recorded Program portfolio; it is not a CityOS baseline
+        commitment.
       </p>
       {loadingStatus ? <p role="status">Checking OpenCodex availability…</p> : null}
-      {status?.unavailable ? <p role="alert" class={css.error}>{status.unavailable.message}</p> : null}
-      {status?.preference_error ? <p role="alert" class={css.error}>{status.preference_error.message}</p> : null}
-      {error ? <p role="alert" class={css.error}>{error}</p> : null}
-      {!enabled ? <p role="status">Refresh the Program projection before asking or applying.</p> : null}
+      {status?.unavailable ? (
+        <p role="alert" class={css.error}>
+          {status.unavailable.message}
+        </p>
+      ) : null}
+      {status?.preference_error ? (
+        <p role="alert" class={css.error}>
+          {status.preference_error.message}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" class={css.error}>
+          {error}
+        </p>
+      ) : null}
+      {!enabled ? (
+        <p role="status">Refresh the Program projection before asking or applying.</p>
+      ) : null}
       {status?.available && status.selected_model === null ? (
         <p>
           Choose a model in{' '}
-          <a href={formatRoute({ view: 'settings', params: { section: 'settings-model-provider' } })}>
+          <a
+            href={formatRoute({ view: 'settings', params: { section: 'settings-model-provider' } })}
+          >
             Model provider Settings
-          </a>
-          {' '}before asking.
+          </a>{' '}
+          before asking.
         </p>
       ) : null}
       {status?.available && status.selected_model !== null && !selectedModelAvailable ? (
         <p role="alert" class={css.error}>
-          The selected model is no longer in the available list. Refresh availability or choose a current model in Settings.
+          The selected model is no longer in the available list. Refresh availability or choose a
+          current model in Settings.
         </p>
       ) : null}
 
       {plannedDisclosure && status?.available && status.selected_model !== null ? (
-        <div class={css.summary} aria-label="What the Program assistant will receive">
-          <strong>Before you ask</strong>
+        <section class={css.summary} aria-labelledby={`program-assistant-disclosure-${item.id}`}>
+          <h5 id={`program-assistant-disclosure-${item.id}`}>Before you ask</h5>
           <p>
             Provider/model: {plannedDisclosure.provider_title} · {plannedDisclosure.model}.{' '}
             {plannedDisclosure.external_transmission}
@@ -343,8 +368,8 @@ export function ProgramAssistant({
             {item.ticket_id == null
               ? ''
               : ` and its recorded ticket reference ${item.ticket_id} (not live ticket data)`}
-            ; {plannedDisclosure.included.source_metadata} bounded source metadata record(s); and your question.
-            No canonical ticket summaries are sent.
+            ; {plannedDisclosure.included.source_metadata} bounded source metadata record(s); and
+            your question. No canonical ticket summaries are sent.
           </p>
           <details>
             <summary>Exact Program record and source fields to send</summary>
@@ -360,8 +385,11 @@ export function ProgramAssistant({
             Board key, version, portfolio tag and observation time are local Clara checks; those
             opaque revision values are not sent in the provider prompt.
           </p>
-          <p>Excluded: source URIs/documents, other Program items and relationships, and ticket contents.</p>
-        </div>
+          <p>
+            Excluded: source URIs/documents, other Program items and relationships, and ticket
+            contents.
+          </p>
+        </section>
       ) : null}
 
       <form
@@ -373,11 +401,12 @@ export function ProgramAssistant({
         <label class={css.assistantField} for={`program-assistant-question-${item.id}`}>
           Ask about this Program item
           <textarea
+            class="textarea"
             id={`program-assistant-question-${item.id}`}
             value={question}
             maxLength={1000}
             rows={3}
-              disabled={!enabled || busy || status?.available !== true || !selectedModelAvailable}
+            disabled={!enabled || busy || status?.available !== true || !selectedModelAvailable}
             onInput={(event) => setQuestion(event.currentTarget.value)}
           />
         </label>
@@ -385,7 +414,7 @@ export function ProgramAssistant({
           <label class={css.assistantConfirm}>
             <input
               type="checkbox"
-            checked={confirmed}
+              checked={confirmed}
               disabled={!enabled || busy}
               onChange={(event) => {
                 if (event.currentTarget.checked && consentFingerprint !== undefined) {
@@ -395,7 +424,9 @@ export function ProgramAssistant({
                 }
               }}
             />
-            <span>I reviewed the scope above and confirm sending it with my question to OpenCodex.</span>
+            <span>
+              I reviewed the scope above and confirm sending it with my question to OpenCodex.
+            </span>
           </label>
         ) : null}
         <div class={css.mapControls}>
@@ -403,7 +434,12 @@ export function ProgramAssistant({
             Ask OpenCodex
           </Button>
           {busy ? <Button onClick={cancel}>Cancel request</Button> : null}
-          <Button size="sm" kind="quiet" disabled={busy || loadingStatus} onClick={() => void loadStatus()}>
+          <Button
+            size="sm"
+            kind="quiet"
+            disabled={busy || loadingStatus}
+            onClick={() => void loadStatus()}
+          >
             Refresh availability
           </Button>
         </div>
@@ -414,23 +450,34 @@ export function ProgramAssistant({
           {disclosure.portfolio_file_tag ?? 'no saved file'} (observed {disclosure.observed_at}).
         </p>
       ) : null}
-      {text ? <div class={css.summary} aria-label="Assistant reply">{text}</div> : null}
+      {text ? (
+        <div class={css.summary} role="status" aria-label="Assistant reply">
+          {text}
+        </div>
+      ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {pendingProposal ? <p role="status">Validating the completed proposal…</p> : null}
       {proposal ? (
-        <div class={css.summary} aria-label="Review proposed schedule change">
-          <strong>Schedule proposal for recorded Program item {proposal.item_id}</strong>
+        <section class={css.summary} aria-labelledby={`program-assistant-proposal-${item.id}`}>
+          <h5 id={`program-assistant-proposal-${item.id}`}>Review proposed schedule change</h5>
+          <p>Schedule proposal for recorded Program item {proposal.item_id}</p>
           <p>
             Based on {proposal.model}; observed {proposal.observed_at}; board version{' '}
-            {proposal.board_version}; portfolio tag {proposal.portfolio_file_tag ?? 'no saved file'}.
+            {proposal.board_version}; portfolio tag {proposal.portfolio_file_tag ?? 'no saved file'}
+            .
           </p>
           <dl>
             <dt>Current schedule</dt>
             <dd>{currentSchedule(oldSchedule.state, oldSchedule.start, oldSchedule.due)}</dd>
             <dt>Proposed schedule</dt>
-            <dd>{currentSchedule(proposal.schedule_state, proposal.start_date, proposal.due_date)}</dd>
+            <dd>
+              {currentSchedule(proposal.schedule_state, proposal.start_date, proposal.due_date)}
+            </dd>
           </dl>
-          <p>Apply changes only to schedule_state, start_date and due_date. Clara will re-read this portfolio before saving; a changed portfolio discards the proposal.</p>
+          <p>
+            Apply changes only to schedule_state, start_date and due_date. Clara will re-read this
+            portfolio before saving; a changed portfolio discards the proposal.
+          </p>
           <label class={css.assistantConfirm}>
             <input
               type="checkbox"
@@ -443,7 +490,7 @@ export function ProgramAssistant({
           <Button kind="primary" disabled={!reviewConfirmed || busy} onClick={() => void apply()}>
             Apply schedule to recorded portfolio
           </Button>
-        </div>
+        </section>
       ) : null}
     </section>
   );

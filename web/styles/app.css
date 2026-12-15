@@ -4991,6 +4991,11 @@ a.plan-ref,
   color: var(--clara-text-2);
 }
 
+.settings-error {
+  color: var(--clara-danger);
+  font: var(--clara-text-sm);
+}
+
 /* People and agent profiles. */
 .settings-list {
   display: flex;

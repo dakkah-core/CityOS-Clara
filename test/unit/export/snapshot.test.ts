@@ -50,6 +50,15 @@ interface Week {
   ids: Record<'epic' | 'parse' | 'map' | 'retry' | 'docs' | 'old', string>;
 }
 
+const syntheticTicketSourceReceipt = `sha256:${'a'.repeat(64)}`;
+
+function ticketDetailBatch(ids: readonly string[], receipt = syntheticTicketSourceReceipt) {
+  return {
+    ticket_source_receipt: receipt,
+    entries: ids.map((ticket_id) => ({ ticket_id, value: { ticket: { id: ticket_id } } })),
+  };
+}
+
 /** A week on a small board: work done, work blocked, a sprint, an epic, an archive, an undo. */
 async function week(): Promise<Week> {
   const board = testBoard();
@@ -144,6 +153,10 @@ describe('the static board', () => {
       clara: 'test',
       events: await board.events(),
     });
+    const staticClient = snapshotClient(snapshot);
+    expect(staticClient.assistantStatus).toBeUndefined();
+    expect(staticClient.saveAssistantPreference).toBeUndefined();
+    expect(staticClient.assistantProgram).toBeUndefined();
     expect(JSON.stringify(snapshot)).not.toContain(marker);
     expect(snapshotJson(snapshot)).not.toContain(marker);
     expect((snapshot.board as { views: unknown[] }).views).toEqual([]);
@@ -265,6 +278,121 @@ describe('the static board', () => {
     expect(detail.changed).toBe(false);
   });
 
+  it('bisects an oversized ticket-detail batch without losing order or widening the response cap', async () => {
+    const calls: string[][] = [];
+    const ids = ['PAY-1', 'PAY-2'];
+    const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
+      if (name === 'board.get')
+        return { tickets: ids.map((id) => ({ id, type: 'task' })), sprints: [] };
+      if (name === 'ticket.list') return { tickets: ids.map((id) => ({ id })) };
+      if (name === 'ticket.get_many') {
+        const requested = input.ticket_ids as string[];
+        calls.push(requested);
+        return {
+          ticket_source_receipt: syntheticTicketSourceReceipt,
+          entries: requested.map((ticket_id) =>
+            requested.length > 1
+              ? {
+                  ticket_id,
+                  error: {
+                    code: 'LIMIT_EXCEEDED',
+                    message: 'bounded test response',
+                    hint: 'split the batch',
+                  },
+                }
+              : { ticket_id, value: { ticket: { id: ticket_id } } },
+          ),
+        };
+      }
+      if (name === 'program.links_for_tickets') {
+        return {
+          board_key: 'PAY',
+          board_version: 'v1',
+          config_file_tag: 'config-tag',
+          ticket_source_receipt: syntheticTicketSourceReceipt,
+          portfolio_file_tag: null,
+          observed_at: '2026-12-15T00:00:00Z',
+          entries: (input.ticket_ids as string[]).map((ticket_id) => ({
+            ticket_id,
+            answer: { kind: 'value', value: { ticket_id, exists: false } },
+          })),
+        };
+      }
+      if (name === 'knowledge.list') return { notes: [] };
+      if (name === 'knowledge.pages') return { pages: [] };
+      return {};
+    };
+
+    const snapshot = await takeSnapshot(ask, {
+      at: '2026-12-15T00:00:00Z',
+      clara: 'test',
+      events: [],
+    });
+
+    expect(calls).toEqual([['PAY-1', 'PAY-2'], ['PAY-1'], ['PAY-2']]);
+    for (const id of ids) {
+      expect(snapshot.answers[answerKey('ticket.get', { id })]).toEqual({
+        value: { ticket: { id } },
+      });
+    }
+  });
+
+  it('invalidates ticket and Program answers when split chunks have different source receipts', async () => {
+    const ids = ['PAY-1', 'PAY-2'];
+    const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
+      if (name === 'board.get')
+        return { tickets: ids.map((id) => ({ id, type: 'task' })), sprints: [] };
+      if (name === 'ticket.list') return { tickets: ids.map((id) => ({ id })) };
+      if (name === 'ticket.get_many') {
+        const requested = input.ticket_ids as string[];
+        const receipt = requested[0] === 'PAY-2' ? 'sha256:changed' : syntheticTicketSourceReceipt;
+        return {
+          ticket_source_receipt: receipt,
+          entries: requested.map((ticket_id) =>
+            requested.length > 1
+              ? {
+                  ticket_id,
+                  error: { code: 'LIMIT_EXCEEDED', message: 'split', hint: 'split' },
+                }
+              : { ticket_id, value: { ticket: { id: ticket_id } } },
+          ),
+        };
+      }
+      if (name === 'program.links_for_tickets') {
+        return {
+          board_key: 'PAY',
+          board_version: 'v1',
+          config_file_tag: 'config-tag',
+          ticket_source_receipt: syntheticTicketSourceReceipt,
+          portfolio_file_tag: 'portfolio-tag',
+          observed_at: '2026-12-15T00:00:00Z',
+          entries: (input.ticket_ids as string[]).map((ticket_id) => ({
+            ticket_id,
+            answer: { kind: 'value', value: { ticket_id, exists: true } },
+          })),
+        };
+      }
+      if (name === 'knowledge.list') return { notes: [] };
+      if (name === 'knowledge.pages') return { pages: [] };
+      return {};
+    };
+
+    const snapshot = await takeSnapshot(ask, {
+      at: '2026-12-15T00:00:00Z',
+      clara: 'test',
+      events: [],
+    });
+
+    for (const id of ids) {
+      expect(snapshot.answers[answerKey('ticket.get', { id })]).toMatchObject({
+        error: { code: 'CONFLICT' },
+      });
+      expect(snapshot.answers[answerKey('program.links_for_ticket', { id })]).toMatchObject({
+        error: { code: 'CONFLICT' },
+      });
+    }
+  });
+
   it('keys an answer by what was asked, however the question was built', () => {
     expect(answerKey('insights.forecast', { sprint: 'S1', query: undefined })).toBe(
       answerKey('insights.forecast', { sprint: 'S1' }),
@@ -317,16 +445,33 @@ describe('the static board', () => {
   });
 
   it('marks Program answers explicitly when their aggregate snapshot budget is exceeded', async () => {
-    const programCalls: string[] = [];
+    const programCalls: string[][] = [];
     const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
       if (name === 'board.get') return { tickets: [{ id: 'PAY-1', type: 'task' }], sprints: [] };
       if (name === 'ticket.list') return { tickets: [{ id: 'PAY-1' }, { id: 'PAY-2' }] };
-      if (name === 'program.links_for_ticket') {
-        programCalls.push(input.id as string);
+      if (name === 'ticket.get_many') return ticketDetailBatch(input.ticket_ids as string[]);
+      if (name === 'program.links_for_tickets') {
+        const ids = input.ticket_ids as string[];
+        programCalls.push(ids);
         return {
-          payload: 'x'.repeat(PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT),
           board_version: 'v1',
+          board_key: 'PAY',
+          config_file_tag: 'c1',
+          ticket_source_receipt: syntheticTicketSourceReceipt,
           portfolio_file_tag: 'p1',
+          observed_at: '2026-12-14T00:00:00Z',
+          entries: ids.map((ticket_id, index) => ({
+            ticket_id,
+            answer: {
+              kind: 'value',
+              value: {
+                payload: index === 0 ? 'x'.repeat(PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT) : 'small',
+                board_key: 'PAY',
+                board_version: 'v1',
+                portfolio_file_tag: 'p1',
+              },
+            },
+          })),
         };
       }
       if (name === 'knowledge.list') return { notes: [] };
@@ -343,16 +488,37 @@ describe('the static board', () => {
         error: { code: 'LIMIT_EXCEEDED' },
       });
     }
-    expect(programCalls).toEqual(['PAY-1']);
+    expect(programCalls).toEqual([['PAY-1', 'PAY-2']]);
   });
 
   it('records an explicit snapshot-level omitted count when per-ticket limit errors fill the budget', async () => {
     const tickets = Array.from({ length: 8_000 }, (_, index) => ({ id: `PAY-${index + 1}` }));
-    const ask = async (name: string, _input: Record<string, unknown>): Promise<unknown> => {
+    let batchCalls = 0;
+    const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
       if (name === 'board.get') return { tickets: [], sprints: [] };
       if (name === 'ticket.list') return { tickets };
-      if (name === 'program.links_for_ticket') {
-        return { payload: 'x'.repeat(PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT) };
+      if (name === 'ticket.get_many') return ticketDetailBatch(input.ticket_ids as string[]);
+      if (name === 'program.links_for_tickets') {
+        batchCalls += 1;
+        return {
+          board_key: 'PAY',
+          board_version: 'v1',
+          config_file_tag: 'c1',
+          ticket_source_receipt: syntheticTicketSourceReceipt,
+          portfolio_file_tag: 'p1',
+          observed_at: '2026-12-14T00:00:00Z',
+          entries: (input.ticket_ids as string[]).map((ticket_id) => ({
+            ticket_id,
+            answer: {
+              kind: 'error',
+              error: {
+                code: 'LIMIT_EXCEEDED',
+                message: 'bounded fixture refusal',
+                hint: 'bounded fixture refusal',
+              },
+            },
+          })),
+        };
       }
       if (name === 'knowledge.list') return { notes: [] };
       if (name === 'knowledge.pages') return { pages: [] };
@@ -365,6 +531,7 @@ describe('the static board', () => {
     });
     expect(snapshot.programLinksTruncated).toMatchObject({ code: 'LIMIT_EXCEEDED' });
     expect(snapshot.programLinksTruncated?.omitted_tickets).toBeGreaterThan(0);
+    expect(batchCalls).toBe(1);
     const programSection = Object.fromEntries(
       Object.entries(snapshot.answers).filter(([key]) =>
         key.startsWith('program.links_for_ticket '),
@@ -380,17 +547,44 @@ describe('the static board', () => {
     ).toBeLessThanOrEqual(PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT);
   });
 
-  it('refuses to combine successful Program answers observed at different revisions', async () => {
+  it('refuses to combine successful Program answers observed in different batch revisions', async () => {
+    const batchSizes: number[] = [];
     const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
       if (name === 'board.get') return { tickets: [{ id: 'PAY-1', type: 'task' }], sprints: [] };
-      if (name === 'ticket.list') return { tickets: [{ id: 'PAY-1' }, { id: 'PAY-2' }] };
-      if (name === 'program.links_for_ticket')
+      if (name === 'ticket.list') {
+        return { tickets: Array.from({ length: 201 }, (_, index) => ({ id: `PAY-${index + 1}` })) };
+      }
+      if (name === 'ticket.get_many') {
+        const ids = input.ticket_ids as string[];
+        const receipt = ids[0] === 'PAY-201' ? 'sha256:late' : syntheticTicketSourceReceipt;
+        return ticketDetailBatch(ids, receipt);
+      }
+      if (name === 'program.links_for_tickets') {
+        const ids = input.ticket_ids as string[];
+        batchSizes.push(ids.length);
+        const boardVersion = ids[0] === 'PAY-201' ? 'v2' : 'v1';
         return {
-          board_key: input.id === 'PAY-1' ? 'PAY' : 'PYA',
-          board_version: input.id === 'PAY-1' ? 'v1' : 'v2',
+          board_key: 'PAY',
+          board_version: boardVersion,
+          config_file_tag: 'c1',
+          ticket_source_receipt:
+            boardVersion === 'v1' ? syntheticTicketSourceReceipt : 'sha256:late',
           portfolio_file_tag: 'p1',
           observed_at: '2026-12-14T00:00:00Z',
+          entries: ids.map((ticket_id) => ({
+            ticket_id,
+            answer: {
+              kind: 'value',
+              value: {
+                ticket_id,
+                board_key: 'PAY',
+                board_version: boardVersion,
+                portfolio_file_tag: 'p1',
+              },
+            },
+          })),
         };
+      }
       if (name === 'knowledge.list') return { notes: [] };
       if (name === 'knowledge.pages') return { pages: [] };
       return {};
@@ -400,11 +594,15 @@ describe('the static board', () => {
       clara: 'test',
       events: [],
     });
-    for (const id of ['PAY-1', 'PAY-2']) {
+    for (const id of ['PAY-1', 'PAY-201']) {
       expect(snapshot.answers[answerKey('program.links_for_ticket', { id })]).toMatchObject({
         error: { code: 'CONFLICT' },
       });
+      expect(snapshot.answers[answerKey('ticket.get', { id })]).toMatchObject({
+        error: { code: 'CONFLICT' },
+      });
     }
+    expect(batchSizes).toEqual([200, 1]);
   });
 
   it('explains that a missing Program answer in an older snapshot is not a zero-link result', async () => {

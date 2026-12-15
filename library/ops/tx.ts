@@ -25,7 +25,7 @@ import {
 } from '../format/paths.js';
 import { serializeAgent, serializeRelease, serializeSprint } from '../format/records.js';
 import { parseTicket, serializeTicket } from '../format/ticket.js';
-import type { LoadedLog } from '../log/log.js';
+import type { LoadedLog, LogReadTrace } from '../log/log.js';
 import { highestAllocated, loadLog, makeEvent, newestLoggedId } from '../log/log.js';
 import type { Board, TicketLookup } from '../model/board.js';
 import type { RepoReader } from '../model/changes.js';
@@ -157,6 +157,7 @@ export class Transaction {
   private readonly hooks: Hook[] = [];
   private live: Map<string, Ticket> | undefined;
   private history: Promise<LoadedLog> | undefined;
+  private readonly historyTrace: LogReadTrace = { usedTags: new Map() };
   /** The newest event in the log this transaction read: its own events sort after it. */
   private newestRead: string | undefined;
 
@@ -510,11 +511,16 @@ export class Transaction {
 
   /** The stored log, read once per transaction (and cached across them). */
   log(): Promise<LoadedLog> {
-    this.history ??= loadLog(this.storage, this.cache?.log).then((loaded) => {
+    this.history ??= loadLog(this.storage, this.cache?.log, this.historyTrace).then((loaded) => {
       this.follow(loaded.events.at(-1)?.id);
       return loaded;
     });
     return this.history;
+  }
+
+  /** Exact activity-file tags used to build the loaded history. Call after `log()` resolves. */
+  activityFileTags(): ReadonlyMap<string, string | null> {
+    return new Map(this.historyTrace.usedTags);
   }
 
   /**

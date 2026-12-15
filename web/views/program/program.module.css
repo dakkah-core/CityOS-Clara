@@ -26,6 +26,9 @@
   align-items: center;
   gap: var(--clara-space-2);
 }
+.search > button {
+  min-height: var(--clara-touch);
+}
 .search label,
 .search p {
   grid-column: 1 / -1;
@@ -33,6 +36,7 @@
 .search input {
   box-sizing: border-box;
   width: 100%;
+  min-height: var(--clara-touch);
   min-width: 0;
   padding: var(--clara-space-2) var(--clara-space-3);
   border: 1px solid var(--clara-border-strong);
@@ -287,6 +291,13 @@
 .savedViewSave input:focus-visible {
   outline: 3px solid var(--clara-focus);
   outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .search input,
+  .views input[type="file"] {
+    min-height: var(--clara-touch);
+    font: var(--clara-text-touch);
+  }
 }
 @media (max-width: 767px) {
   .layout {

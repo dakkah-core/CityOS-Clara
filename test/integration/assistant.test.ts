@@ -4,7 +4,12 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { programSave } from '../../library/ops/program.js';
 import type { Program } from '../../library/program/model.js';
-import { PROGRAM_SCHEDULE_TOOL, type ModelProvider, type ProviderModel, type ResponsesEvent, type ResponsesRequest } from '../../server/assistant/provider.js';
+import type {
+  ModelProvider,
+  ProviderModel,
+  ResponsesEvent,
+  ResponsesRequest,
+} from '../../server/assistant/provider.js';
 import { ProgramAssistantService } from '../../server/assistant/service.js';
 import { AGENT, PERSON, testBoard } from '../helpers/board.js';
 import { eventReader, testServer } from '../helpers/server.js';
@@ -44,7 +49,12 @@ async function makeService(board: ReturnType<typeof testBoard>, provider: RouteP
   const program: Program = {
     version: 1,
     items: [
-      { id: 'http-synthetic-item', title: 'HTTP synthetic context', kind: 'workstream', child_inventory: 'complete' },
+      {
+        id: 'http-synthetic-item',
+        title: 'HTTP synthetic context',
+        kind: 'workstream',
+        child_inventory: 'complete',
+      },
     ],
     sources: [],
     relationships: [],
@@ -52,7 +62,9 @@ async function makeService(board: ReturnType<typeof testBoard>, provider: RouteP
   await board.run(programSave, PERSON, { program });
   const service = new ProgramAssistantService(provider, await localHome());
   const status = await service.chooseModel('model-http-test', null);
-  const projection = (await board.run((await import('../../library/ops/program.js')).programProject, PERSON, {})).value;
+  const projection = (
+    await board.run((await import('../../library/ops/program.js')).programProject, PERSON, {})
+  ).value;
   const input = {
     item_id: 'http-synthetic-item',
     question: 'How should this synthetic item be scheduled?',
@@ -101,7 +113,10 @@ describe('the local person-only Program assistant API', () => {
     const events = eventReader(response);
     expect(await events.next()).toMatchObject({
       event: 'disclosure',
-      data: { type: 'disclosure', disclosure: { item_id: 'http-synthetic-item', model: 'model-http-test' } },
+      data: {
+        type: 'disclosure',
+        disclosure: { item_id: 'http-synthetic-item', model: 'model-http-test' },
+      },
     });
     expect(await events.next()).toMatchObject({ event: 'completed', data: { type: 'completed' } });
     await events.cancel();
@@ -146,14 +161,20 @@ describe('the local person-only Program assistant API', () => {
       body: JSON.stringify({ ...input, expected_model: 'different-model' }),
     });
     const changedEvents = eventReader(changed);
-    expect(await changedEvents.next()).toMatchObject({ event: 'error', data: { code: 'PROVIDER_STALE_CONTEXT' } });
+    expect(await changedEvents.next()).toMatchObject({
+      event: 'error',
+      data: { code: 'PROVIDER_STALE_CONTEXT' },
+    });
     await changedEvents.cancel();
     const malformed = await server.request('/api/assistant/program', {
       method: 'POST',
       body: JSON.stringify({ ...input, acknowledged: false, surprise: 'discard-me' }),
     });
     const malformedEvents = eventReader(malformed);
-    expect(await malformedEvents.next()).toMatchObject({ event: 'error', data: { code: 'PROVIDER_BAD_REQUEST' } });
+    expect(await malformedEvents.next()).toMatchObject({
+      event: 'error',
+      data: { code: 'PROVIDER_BAD_REQUEST' },
+    });
     await malformedEvents.cancel();
     expect(provider.streamCalls).toBe(0);
   });

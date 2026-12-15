@@ -3,7 +3,7 @@
  * block, complete, review) is in `workflow.ts`.
  */
 import { z } from 'zod';
-import { fail } from '../errors.js';
+import { fail, isClaraError } from '../errors.js';
 import {
   addCriteria,
   getSection,
@@ -11,7 +11,6 @@ import {
   isRaw,
   ORIGINAL_TITLE,
   originalSection,
-  parseCriteria,
   preamble,
   setPreamble,
   setSection,
@@ -32,21 +31,15 @@ import {
   titleSchema,
   whySchema,
 } from '../model/schemas.js';
-import type { Ticket } from '../model/types.js';
+import type { Event, Ticket } from '../model/types.js';
 import { PRIORITIES, STATUSES, TICKET_TYPES } from '../model/types.js';
 import { unique } from '../model/values.js';
 import { listTickets } from '../query/tickets.js';
 import { holderOf } from '../rules/claims.js';
-import {
-  dependents,
-  findDependencyCycle,
-  findParentCycle,
-  unmetDependencies,
-} from '../rules/deps.js';
-import { epicChildren, epicProgress } from '../rules/epics.js';
+import { dependents, findDependencyCycle, findParentCycle } from '../rules/deps.js';
+import { epicChildren } from '../rules/epics.js';
 import { compareRank, lastRank, rankAfter, rankBetween, spacedRanks } from '../rules/rank.js';
 import { readyTickets } from '../rules/ready.js';
-import { codeOf } from '../rules/sync.js';
 import {
   checkWip,
   history,
@@ -59,11 +52,20 @@ import {
 } from './common.js';
 import { defineOperation } from './define.js';
 import { readTemplate, templateIn } from './templates.js';
+import { indexTicketDetails, projectTicketDetail } from './ticket-detail.js';
+import {
+  assertSameTicketSource,
+  assertTicketHistoryMatches,
+  assertTicketSourceMatchesBoard,
+  sampleTicketSource,
+  ticketSourceReceipt,
+} from './ticket-source.js';
 import type { Transaction } from './tx.js';
 
 const PEOPLE_AND_AGENTS = ['person', 'agent'] as const;
 const EVERY_DOOR = ['cli', 'mcp', 'rest', 'sdk'] as const;
 const NO_MCP = ['cli', 'rest', 'sdk'] as const;
+const REST_AND_SDK = ['rest', 'sdk'] as const;
 
 const descriptionIn = z.string().max(100_000, 'must be at most 100000 characters');
 const criterionIn = z
@@ -311,17 +313,146 @@ export const ticketGet = defineOperation({
   async run(tx, input) {
     const ticket = tx.anyTicket(input.id);
     const live = tx.liveTickets();
-    const result = {
-      ticket,
-      archived: tx.isArchived(ticket.id),
-      waiting_for: unmetDependencies(ticket, tx.lookup),
-      blocks: dependents(ticket.id, live.values()).map((other) => other.id),
-      criteria: parseCriteria(ticket.body),
-      code: codeOf(await history(tx), ticket.id),
+    const events = await history(tx);
+    const index = indexTicketDetails(live.values(), events);
+    return projectTicketDetail(ticket, tx.isArchived(ticket.id), tx.lookup, index);
+  },
+});
+
+const TICKET_GET_MANY_MAX_BYTES = 2_000_000;
+const TICKET_GET_MANY_DEFAULT_BYTES = TICKET_GET_MANY_MAX_BYTES;
+const TICKET_GET_MANY_MIN_BYTES = 64_000;
+const ticketGetManyLimitError = {
+  code: 'LIMIT_EXCEEDED',
+  kind: 'error',
+  message: 'Ticket details did not fit within this batch response limit.',
+  hint: 'Request fewer ticket IDs or use ticket.get for one ticket.',
+} as const;
+const ticketGetManyErrorSchema = z.object({
+  code: z.string(),
+  kind: z.enum(['usage', 'refused', 'error']),
+  message: z.string(),
+  hint: z.string(),
+  details: z.record(z.string(), z.unknown()).optional(),
+});
+const ticketGetManyEntrySchema = z.union([
+  z.object({ ticket_id: z.string(), value: ticketGet.output }),
+  z.object({ ticket_id: z.string(), error: ticketGetManyErrorSchema }),
+]);
+export const ticketGetManySchema = z.object({
+  board_key: z.string(),
+  board_version: z.string(),
+  config_file_tag: z.string(),
+  ticket_source_receipt: z.string(),
+  observed_at: z.string(),
+  entries: z.array(ticketGetManyEntrySchema),
+});
+const ticketGetManyInput = z.strictObject({
+  ticket_ids: z.array(idIn).min(1).max(200),
+  /** UTF-8 bytes of the serialized response, including the receipt and all ticket bodies. */
+  max_bytes: z
+    .number()
+    .int()
+    .min(TICKET_GET_MANY_MIN_BYTES)
+    .max(TICKET_GET_MANY_MAX_BYTES)
+    .optional(),
+});
+
+function serializedBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
+}
+
+function ticketGetManyLimitRows(ticketIds: readonly string[]) {
+  return ticketIds.map((ticket_id) => ({ ticket_id, error: ticketGetManyLimitError }));
+}
+
+/** One transaction and one verified source manifest for up to 200 ticket.get-shaped reads. */
+export const ticketGetMany = defineOperation({
+  name: 'ticket.get_many',
+  title: 'Show several tickets',
+  description:
+    'Returns ticket.get-shaped details for up to 200 selected-board ticket IDs in caller order. It uses one board and history read, and returns a common ticket-source receipt so separate static-export chunks can be compared. Person-only REST/SDK operation. max_bytes caps the UTF-8 bytes of the serialized operation output, including its metadata, receipt, per-ID errors, unknown ticket fields, and bodies; when over the cap every ID receives LIMIT_EXCEEDED and no ticket values are returned. This response cap does not bound storage load or parsing work for large source files.',
+  input: ticketGetManyInput,
+  output: ticketGetManySchema,
+  callers: ['person'],
+  doors: REST_AND_SDK,
+  readOnly: true,
+  async run(tx, input) {
+    // Normalize the whole request before projection. A foreign or malformed caller ID refuses
+    // the operation; a valid but absent/unreadable stored ticket is represented per row below.
+    const ticketIds = input.ticket_ids.map((rawId) => tx.ticketId(rawId));
+    if (new Set(ticketIds).size !== ticketIds.length) {
+      throw fail(
+        'INVALID_INPUT',
+        'The batch contains duplicate ticket IDs after selected-board normalization.',
+        'Send each selected-board ticket once, in the order you want results returned.',
+      );
+    }
+
+    const maxBytes = input.max_bytes ?? TICKET_GET_MANY_DEFAULT_BYTES;
+    const configTag = tx.board.tags.get('config.json');
+    const minimum = {
+      board_key: tx.board.config.key,
+      board_version: tx.board.version,
+      config_file_tag: configTag ?? '',
+      ticket_source_receipt: `sha256:${'0'.repeat(64)}`,
+      observed_at: tx.ts,
+      entries: ticketGetManyLimitRows(ticketIds),
     };
-    return ticket.type === 'epic'
-      ? { ...result, progress: epicProgress(epicChildren(ticket.id, live.values())) }
-      : result;
+    if (serializedBytes(minimum) > maxBytes) {
+      throw fail(
+        'INVALID_INPUT',
+        'The requested byte limit is too small for one explicit result per ticket ID.',
+        `Use at least ${TICKET_GET_MANY_MIN_BYTES} bytes and request fewer IDs if needed.`,
+      );
+    }
+
+    const first = await sampleTicketSource(tx.storage);
+    assertTicketSourceMatchesBoard(first, tx.board);
+
+    let events: Event[];
+    try {
+      events = await history(tx);
+    } catch {
+      throw fail(
+        'STORAGE_ERROR',
+        'The activity history for ticket details could not be verified.',
+        'Check board storage access and retry the read.',
+      );
+    }
+    assertTicketHistoryMatches(first, tx.activityFileTags());
+
+    const live = tx.liveTickets();
+    const index = indexTicketDetails(live.values(), events);
+    const entries = ticketIds.map((ticket_id) => {
+      try {
+        const ticket = tx.anyTicket(ticket_id);
+        return {
+          ticket_id,
+          value: projectTicketDetail(ticket, tx.isArchived(ticket.id), tx.lookup, index),
+        };
+      } catch (error) {
+        if (!isClaraError(error)) throw error;
+        return { ticket_id, error: error.toJSON() };
+      }
+    });
+
+    const last = await sampleTicketSource(tx.storage);
+    assertSameTicketSource(first, last);
+    const response = {
+      board_key: tx.board.config.key,
+      board_version: first.version,
+      config_file_tag: first.config_tag as string,
+      ticket_source_receipt: ticketSourceReceipt(first),
+      observed_at: tx.ts,
+      entries,
+    };
+    if (serializedBytes(response) <= maxBytes) return response;
+
+    return {
+      ...response,
+      entries: ticketGetManyLimitRows(ticketIds),
+    };
   },
 });
 

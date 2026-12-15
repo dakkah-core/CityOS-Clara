@@ -4,6 +4,7 @@ import type { Ticket } from '../../../library/model/types.js';
 import {
   programGet,
   programLinksForTicket,
+  programLinksForTickets,
   programProject,
   programViewDelete,
   programViewList,
@@ -76,6 +77,10 @@ describe('the tools', () => {
     expect(programLinksForTicket.doors).toEqual(['rest', 'sdk']);
     expect(operationsFor('mcp')).not.toContain(programLinksForTicket);
     expect(project?.operations).not.toContain(programLinksForTicket);
+    expect(programLinksForTickets.callers).toEqual(['person']);
+    expect(programLinksForTickets.doors).toEqual(['rest', 'sdk']);
+    expect(operationsFor('mcp')).not.toContain(programLinksForTickets);
+    expect(project?.operations).not.toContain(programLinksForTickets);
     for (const operation of [programViewList, programViewSave, programViewDelete]) {
       expect(operation.callers).toEqual(['person']);
       expect(operation.doors).toEqual(['cli', 'rest', 'sdk']);

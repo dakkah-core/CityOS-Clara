@@ -14,8 +14,12 @@ export const assistantStatusSchema = z.strictObject({
   models: z.array(assistantModelChoiceSchema).max(200),
   selected_model: z.string().max(200).nullable(),
   preference_tag: z.string().max(128).nullable(),
-  unavailable: z.strictObject({ code: z.string().max(80), message: z.string().max(400) }).optional(),
-  preference_error: z.strictObject({ code: z.string().max(80), message: z.string().max(400) }).optional(),
+  unavailable: z
+    .strictObject({ code: z.string().max(80), message: z.string().max(400) })
+    .optional(),
+  preference_error: z
+    .strictObject({ code: z.string().max(80), message: z.string().max(400) })
+    .optional(),
 });
 
 export const assistantDisclosureSchema = z.strictObject({
@@ -39,7 +43,8 @@ export const assistantDisclosureSchema = z.strictObject({
     source_metadata: z.number().int().min(0).max(3),
     omitted_source_metadata: z.number().int().min(0).max(100_000),
   }),
-  data_categories: z.array(z.string().min(1).max(4_096)).max(10),
+  // A 1,000-character question can expand to visible caret notation before JSON encoding.
+  data_categories: z.array(z.string().min(1).max(12_000)).max(10),
   excluded_categories: z.array(z.string().min(1).max(400)).max(10),
 });
 

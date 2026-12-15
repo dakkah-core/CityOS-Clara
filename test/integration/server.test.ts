@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fail } from '../../library/errors.js';
 import { programSave } from '../../library/ops/program.js';
 import { operationsFor } from '../../library/ops/registry.js';
-import { ticketCreate } from '../../library/ops/tickets.js';
+import { ticketCreate, ticketGetMany } from '../../library/ops/tickets.js';
 import { VERSION } from '../../library/version.js';
 import { createApp } from '../../server/app.js';
 import { AGENT, PERSON, testBoard } from '../helpers/board.js';
@@ -81,6 +81,39 @@ describe('the HTTP API', () => {
     expect(agent.bugs).toEqual([]);
   });
 
+  it('serves bounded ticket.get_many over REST to a person only and keeps MCP closed', async () => {
+    const board = testBoard();
+    const first = await board.create('First batch ticket');
+    const second = await board.create('Second batch ticket');
+    const before = board.storage.snapshot();
+    const server = testServer(board);
+
+    const result = await server.op('ticket.get_many', { ticket_ids: [second, first] });
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      ok: true,
+      value: {
+        entries: [
+          { ticket_id: second, value: { ticket: { id: second } } },
+          { ticket_id: first, value: { ticket: { id: first } } },
+        ],
+        ticket_source_receipt: expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      },
+      changed: false,
+    });
+    expect(board.storage.snapshot()).toEqual(before);
+    expect(operationsFor('mcp')).not.toContain(ticketGetMany);
+
+    const agent = testServer(board, { actor: AGENT });
+    const refused = await agent.op('ticket.get_many', { ticket_ids: [first] });
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.code).toBe('PERSON_ONLY');
+    expect(board.storage.snapshot()).toEqual(before);
+    expect(server.bugs).toEqual([]);
+    expect(agent.bugs).toEqual([]);
+  });
+
   it('shows bounded Program metadata for a ticket over REST without broad portfolio reads or writes', async () => {
     const board = testBoard();
     const ticketId = await board.create('Program links REST target', {
@@ -152,10 +185,33 @@ describe('the HTTP API', () => {
     expect(JSON.stringify(body)).not.toContain('Unrelated record');
     expect(board.storage.snapshot()).toEqual(before);
 
+    const batch = await server.op('program.links_for_tickets', { ticket_ids: [ticketId] });
+    expect(batch.status).toBe(200);
+    expect(batch.body).toMatchObject({
+      ok: true,
+      value: {
+        entries: [
+          {
+            ticket_id: ticketId,
+            answer: {
+              kind: 'value',
+              value: {
+                items: [{ item_id: 'rest-program-link' }, { item_id: 'another-program-link' }],
+              },
+            },
+          },
+        ],
+      },
+    });
+    expect(board.storage.snapshot()).toEqual(before);
+
     const agent = testServer(board, { actor: AGENT });
     const refused = await agent.op('program.links_for_ticket', { id: ticketId });
     expect(refused.status).toBe(403);
     expect(refused.body.error?.code).toBe('PERSON_ONLY');
+    const batchRefused = await agent.op('program.links_for_tickets', { ticket_ids: [ticketId] });
+    expect(batchRefused.status).toBe(403);
+    expect(batchRefused.body.error?.code).toBe('PERSON_ONLY');
     expect(server.bugs).toEqual([]);
     expect(agent.bugs).toEqual([]);
   });

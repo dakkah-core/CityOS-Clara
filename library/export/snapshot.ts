@@ -14,6 +14,7 @@
  */
 import { isClaraError } from '../errors.js';
 import type { Event } from '../model/types.js';
+import { PROGRAM_LINKS_FOR_TICKETS_MIN_BYTES } from '../program/limits.js';
 
 /** The id of the element that holds the snapshot; the page looks for it to know it is static. */
 export const SNAPSHOT_ELEMENT = 'clara-snapshot';
@@ -26,6 +27,16 @@ export const INSIGHT_WINDOWS = [14, 28, 90] as const;
 
 /** The space static snapshots may spend on all ticket-specific Program summaries together. */
 export const PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT = 2_000_000;
+const PROGRAM_LINK_BATCH_SIZE = 200;
+const TICKET_DETAIL_BATCH_SIZE = 200;
+const TICKET_DETAIL_BATCH_BYTES = 2_000_000;
+const PROGRAM_LINK_LIMIT_ERROR: SnapshotAnswer = {
+  error: {
+    code: 'LIMIT_EXCEEDED',
+    message: 'Program links could not be included within this static snapshot size budget.',
+    hint: 'The snapshot did not establish whether these tickets have Program links. Export a smaller ticket set or view the live board.',
+  },
+};
 const PROGRAM_LINK_TRUNCATION_RESERVE_BYTES = new TextEncoder().encode(
   JSON.stringify({
     programLinksTruncated: {
@@ -77,30 +88,38 @@ export type Ask = (name: string, input: Record<string, unknown>) => Promise<unkn
 async function questions(
   ask: Ask,
   board: BoardShape,
-): Promise<[string, Record<string, unknown>][]> {
-  const asked: [string, Record<string, unknown>][] = [];
+): Promise<{
+  ticketQuestions: [string, Record<string, unknown>][];
+  programTicketIds: string[];
+  remainingQuestions: [string, Record<string, unknown>][];
+}> {
+  const ticketQuestions: [string, Record<string, unknown>][] = [];
+  const remainingQuestions: [string, Record<string, unknown>][] = [];
   // Every ticket a page can open: the live ones, and the archived ones the log links to.
   const every = (await ask('ticket.list', { query: '', archived: true })) as {
     tickets: { id: string }[];
   };
   for (const { id } of every.tickets) {
-    asked.push(['ticket.get', { id }]);
-    asked.push(['program.links_for_ticket', { id }]);
+    ticketQuestions.push(['ticket.get', { id }]);
   }
   for (const days of INSIGHT_WINDOWS) {
-    asked.push(['insights.flow', { days }]);
-    asked.push(['insights.forecast', { history_days: days }]);
-    asked.push(['insights.scorecard', { since: `${days}d` }]);
-    asked.push(['insights.work', { days }]);
+    remainingQuestions.push(['insights.flow', { days }]);
+    remainingQuestions.push(['insights.forecast', { history_days: days }]);
+    remainingQuestions.push(['insights.scorecard', { since: `${days}d` }]);
+    remainingQuestions.push(['insights.work', { days }]);
   }
   for (const { id } of board.sprints) {
-    asked.push(['sprint.burndown', { id }]);
-    asked.push(['insights.forecast', { sprint: id }]);
+    remainingQuestions.push(['sprint.burndown', { id }]);
+    remainingQuestions.push(['insights.forecast', { sprint: id }]);
   }
   for (const { id, type } of board.tickets) {
-    if (type === 'epic') asked.push(['insights.forecast', { query: `epic:${id}` }]);
+    if (type === 'epic') remainingQuestions.push(['insights.forecast', { query: `epic:${id}` }]);
   }
-  return asked;
+  return {
+    ticketQuestions,
+    programTicketIds: every.tickets.map(({ id }) => id),
+    remainingQuestions,
+  };
 }
 
 /** The parts of `board.get`'s answer the snapshot reads. */
@@ -130,38 +149,117 @@ export async function takeSnapshot(
   const board = (await ask('board.get', {})) as BoardShape;
   const answers: Record<string, SnapshotAnswer> = {};
   const programAnswerKeys: string[] = [];
+  const ticketAnswerKeys: string[] = [];
+  const ticketSourceReceipts = new Set<string>();
+  let ticketReadCommonFailure = false;
+  let programReadCommonFailure = false;
   let programAnswerBytes = 0;
   let programBudgetReached = false;
   let omittedProgramAnswers = 0;
+  let programBatchRefusal: SnapshotAnswer | undefined;
   const keep = async (name: string, input: Record<string, unknown>) => {
     const key = answerKey(name, input);
     answers[key] ??= await answer(ask, name, input);
     return answers[key];
   };
-  for (const [name, input] of await questions(ask, board)) {
-    if (name !== 'program.links_for_ticket') {
-      await keep(name, input);
-      continue;
+  const plan = await questions(ask, board);
+  ticketAnswerKeys.push(
+    ...plan.ticketQuestions.map(([, { id }]) => answerKey('ticket.get', { id })),
+  );
+  const addTicketBatchError = (ids: readonly string[], refusal: SnapshotAnswer) => {
+    for (const id of ids) answers[answerKey('ticket.get', { id })] = refusal;
+  };
+  const readTicketDetails = async (ids: readonly string[]): Promise<void> => {
+    if (ids.length === 0) return;
+    const batch = await answer(ask, 'ticket.get_many', {
+      ticket_ids: [...ids],
+      max_bytes: TICKET_DETAIL_BATCH_BYTES,
+    });
+    if (!('value' in batch)) {
+      if (batch.error.code === 'CONFLICT' || batch.error.code === 'STORAGE_ERROR') {
+        ticketReadCommonFailure = true;
+      }
+      addTicketBatchError(ids, batch);
+      return;
     }
-    const key = answerKey(name, input);
-    const result = programBudgetReached ? undefined : await answer(ask, name, input);
+    const response = batch.value as {
+      ticket_source_receipt?: unknown;
+      entries?: Array<
+        | { ticket_id: string; value: unknown }
+        | { ticket_id: string; error: { code: string; message: string; hint: string } }
+      >;
+    };
+    const entries = response.entries ?? [];
+    const overBudget =
+      entries.length === ids.length &&
+      entries.every((entry) => 'error' in entry && entry.error.code === 'LIMIT_EXCEEDED');
+    if (overBudget && ids.length > 1) {
+      const middle = Math.floor(ids.length / 2);
+      await readTicketDetails(ids.slice(0, middle));
+      await readTicketDetails(ids.slice(middle));
+      return;
+    }
+    if (
+      entries.length !== ids.length ||
+      entries.some((entry, index) => entry.ticket_id !== ids[index])
+    ) {
+      const refusal: SnapshotAnswer = {
+        error: {
+          code: 'STORAGE_ERROR',
+          message: 'The ticket-detail batch omitted or reordered a requested ticket answer.',
+          hint: 'Export the board again; this snapshot does not establish all ticket details.',
+        },
+      };
+      ticketReadCommonFailure = true;
+      addTicketBatchError(ids, refusal);
+      return;
+    }
+    if (typeof response.ticket_source_receipt === 'string') {
+      ticketSourceReceipts.add(response.ticket_source_receipt);
+    } else {
+      ticketReadCommonFailure = true;
+      addTicketBatchError(ids, {
+        error: {
+          code: 'STORAGE_ERROR',
+          message: 'The ticket-detail batch did not include its source receipt.',
+          hint: 'Export the board again; this snapshot does not establish the ticket source state.',
+        },
+      });
+      return;
+    }
+    for (const entry of entries) {
+      const key = answerKey('ticket.get', { id: entry.ticket_id });
+      answers[key] =
+        'value' in entry
+          ? { value: entry.value }
+          : {
+              error: {
+                code: entry.error.code,
+                message: entry.error.message,
+                hint: entry.error.hint,
+              },
+            };
+    }
+  };
+  for (let start = 0; start < plan.ticketQuestions.length; start += TICKET_DETAIL_BATCH_SIZE) {
+    const questions = plan.ticketQuestions.slice(start, start + TICKET_DETAIL_BATCH_SIZE);
+    await readTicketDetails(questions.map(([, input]) => input.id as string));
+  }
+
+  const addProgramAnswer = (id: string, result: SnapshotAnswer | undefined) => {
+    const key = answerKey('program.links_for_ticket', { id });
     const size =
       result === undefined
         ? 0
         : new TextEncoder().encode(JSON.stringify({ [key]: result })).byteLength;
     const budget = PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT - PROGRAM_LINK_TRUNCATION_RESERVE_BYTES;
-    if (result === undefined || programAnswerBytes + size > budget) {
+    if (programBudgetReached || result === undefined || programAnswerBytes + size > budget) {
       programBudgetReached = true;
-      const refusal: SnapshotAnswer = {
-        error: {
-          code: 'LIMIT_EXCEEDED',
-          message: 'Program links could not be included within this static snapshot size budget.',
-          hint: 'The snapshot did not establish whether these tickets have Program links. Export a smaller ticket set or view the live board.',
-        },
-      };
-      const refusalSize = new TextEncoder().encode(JSON.stringify({ [key]: refusal })).byteLength;
+      const refusalSize = new TextEncoder().encode(
+        JSON.stringify({ [key]: PROGRAM_LINK_LIMIT_ERROR }),
+      ).byteLength;
       if (programAnswerBytes + refusalSize <= budget) {
-        answers[key] = refusal;
+        answers[key] = PROGRAM_LINK_LIMIT_ERROR;
         programAnswerBytes += refusalSize;
       } else {
         omittedProgramAnswers += 1;
@@ -171,7 +269,95 @@ export async function takeSnapshot(
       programAnswerBytes += size;
     }
     programAnswerKeys.push(key);
+    if (result !== undefined && 'error' in result && result.error.code === 'LIMIT_EXCEEDED') {
+      programBudgetReached = true;
+    }
+  };
+
+  const programBatchRevisions = new Set<string>();
+  const programSourceReceipts = new Set<string>();
+  for (let start = 0; start < plan.programTicketIds.length; start += PROGRAM_LINK_BATCH_SIZE) {
+    const ids = plan.programTicketIds.slice(start, start + PROGRAM_LINK_BATCH_SIZE);
+    if (ids.length === 0) continue;
+    const budget =
+      PROGRAM_LINK_SNAPSHOT_BYTE_LIMIT - PROGRAM_LINK_TRUNCATION_RESERVE_BYTES - programAnswerBytes;
+    if (programBatchRefusal !== undefined) {
+      for (const id of ids) addProgramAnswer(id, programBatchRefusal);
+      continue;
+    }
+    if (programBudgetReached || budget < PROGRAM_LINKS_FOR_TICKETS_MIN_BYTES) {
+      for (const id of ids) addProgramAnswer(id, undefined);
+      continue;
+    }
+    const batch = await answer(ask, 'program.links_for_tickets', {
+      ticket_ids: ids,
+      max_bytes: Math.min(budget, 2_000_000),
+    });
+    if (!('value' in batch)) {
+      programBatchRefusal = batch;
+      if (batch.error.code === 'CONFLICT' || batch.error.code === 'STORAGE_ERROR') {
+        programReadCommonFailure = true;
+      }
+      for (const id of ids) addProgramAnswer(id, batch);
+      continue;
+    }
+    const response = batch.value as {
+      board_key?: unknown;
+      board_version?: unknown;
+      config_file_tag?: unknown;
+      ticket_source_receipt?: unknown;
+      portfolio_file_tag?: unknown;
+      entries?: Array<{
+        ticket_id: string;
+        answer:
+          | { kind: 'value'; value: unknown }
+          | { kind: 'error'; error: { code: string; message: string; hint: string } };
+      }>;
+    };
+    if (typeof response.ticket_source_receipt !== 'string') {
+      const refusal: SnapshotAnswer = {
+        error: {
+          code: 'STORAGE_ERROR',
+          message: 'The Program-link batch did not include its ticket-source receipt.',
+          hint: 'Export the board again; this snapshot does not establish a shared ticket source state.',
+        },
+      };
+      programBatchRefusal = refusal;
+      programReadCommonFailure = true;
+      for (const id of ids) addProgramAnswer(id, refusal);
+      continue;
+    }
+    programSourceReceipts.add(response.ticket_source_receipt);
+    programBatchRevisions.add(
+      JSON.stringify([
+        response.board_key,
+        response.board_version,
+        response.config_file_tag,
+        response.ticket_source_receipt,
+        response.portfolio_file_tag,
+      ]),
+    );
+    const byTicket = new Map((response.entries ?? []).map((entry) => [entry.ticket_id, entry]));
+    for (let index = 0; index < ids.length; index += 1) {
+      const id = ids[index];
+      if (id === undefined) continue;
+      const entry = byTicket.get(id);
+      if (entry === undefined) {
+        addProgramAnswer(id, {
+          error: {
+            code: 'STORAGE_ERROR',
+            message: 'The Program-link batch omitted a requested ticket answer.',
+            hint: 'Export the board again; this snapshot does not establish whether the ticket has Program links.',
+          },
+        });
+      } else if (entry.answer.kind === 'value') {
+        addProgramAnswer(id, { value: entry.answer.value });
+      } else {
+        addProgramAnswer(id, { error: entry.answer.error });
+      }
+    }
   }
+  for (const [name, input] of plan.remainingQuestions) await keep(name, input);
   const successfulProgramKeys = programAnswerKeys.filter((key) => {
     const answer = answers[key];
     return answer !== undefined && 'value' in answer;
@@ -192,7 +378,8 @@ export async function takeSnapshot(
       ]);
     }),
   );
-  if (programRevisions.size > 1) {
+  const programObservationMismatch = programRevisions.size > 1 || programBatchRevisions.size > 1;
+  if (programObservationMismatch) {
     for (const key of successfulProgramKeys) {
       answers[key] = {
         error: {
@@ -201,6 +388,29 @@ export async function takeSnapshot(
           hint: 'No Program link answers from this export are shown together. Export the board again.',
         },
       };
+    }
+  }
+  const ticketSourceRevisions = new Set([...ticketSourceReceipts, ...programSourceReceipts]);
+  if (
+    ticketReadCommonFailure ||
+    programReadCommonFailure ||
+    ticketSourceRevisions.size > 1 ||
+    programObservationMismatch
+  ) {
+    const conflict: SnapshotAnswer = {
+      error: {
+        code: 'CONFLICT',
+        message: 'Ticket-derived details changed while the static snapshot was being taken.',
+        hint: 'No ticket details and Program links from this export are shown together. Export the board again.',
+      },
+    };
+    for (const key of ticketAnswerKeys) {
+      const current = answers[key];
+      if (current !== undefined && 'value' in current) answers[key] = conflict;
+    }
+    for (const key of programAnswerKeys) {
+      const current = answers[key];
+      if (current !== undefined && 'value' in current) answers[key] = conflict;
     }
   }
   // The docs: each list, then everything on it.

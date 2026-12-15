@@ -217,7 +217,7 @@ if (
 
 const content = `# Clara capability catalog (operation registry)
 
-**Observed:** 14 December 2026. **Source:** current dirty worktree based on HEAD \`6f0260df34473aae8f8b611ad22c1c725c1368de\`; this is a source snapshot, not a release revision. **Generated:** \`npx tsx scripts/program-tracker/capability-catalog.ts\`.
+**Observed:** 15 December 2026. **Source:** current dirty worktree based on HEAD \`6f0260df34473aae8f8b611ad22c1c725c1368de\`; this is a source snapshot, not a release revision. **Generated:** \`npx tsx scripts/program-tracker/capability-catalog.ts\`.
 
 This catalog enumerates all **${OPERATIONS.length} operations currently present in \`library/ops/registry.ts\`** and joins their declared caller/door/read-write contracts to CLI command specs, MCP tools, generic REST routing, SDK public symbols, direct web source references and lexical test references. It is the Clara operation inventory portion of CT-02, not an exhaustive product feature list or CityOS parity denominator.
 

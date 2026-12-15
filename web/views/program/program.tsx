@@ -14,6 +14,7 @@ import { isAgent } from '../../lib/format.js';
 import { canChange, useClara } from '../../state/context.js';
 import { formatRoute } from '../../state/router.js';
 import { isRefusal } from '../../state/store.js';
+import { ProgramAssistant } from './assistant.js';
 import {
   type Draft,
   type ProgramReading,
@@ -27,10 +28,9 @@ import { ProgramMap } from './map.js';
 import { MAP_NODE_LIMIT, type Viewport } from './map-facts.js';
 import css from './program.module.css';
 import { hierarchyProgramForSelection, mapItemsForSelection, selectProgramItems } from './query.js';
-import { ProgramSchedule } from './schedule.js';
 import { SavedProgramViews } from './saved-views.js';
+import { ProgramSchedule } from './schedule.js';
 import { dateMillis } from './schedule-facts.js';
-import { ProgramAssistant } from './assistant.js';
 import {
   nextProgramTableSort,
   type ProgramTableSortKey,

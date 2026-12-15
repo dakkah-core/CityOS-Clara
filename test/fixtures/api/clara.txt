@@ -30,8 +30,13 @@ PLAN_LIMITS
 PLAN_STATUSES
 PLAYBOOKS_DIR
 PRIORITIES
+PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT
+PROGRAM_LINKS_FOR_TICKETS_MIN_BYTES
 PROGRAM_LINKS_FOR_TICKET_LIMIT
 PROGRAM_PROJECTION_LIMIT
+PROGRAM_TABLE_SORT_KEYS
+PROGRAM_VIEW_FILE_LIMIT
+PROGRAM_VIEW_LIMIT
 PROJECT_TEMPLATES
 PROJECT_TEMPLATE_NAMES
 QUERY_FIELDS
@@ -161,6 +166,7 @@ parseConfig
 parseCriteria
 parseLog
 parseNote
+parseProgramView
 parseQuery
 parseRelease
 parseSprint
@@ -183,11 +189,17 @@ prList
 programGet
 programLinksForTicket
 programLinksForTicketSchema
+programLinksForTickets
+programLinksForTicketsSchema
 programPreviewImport
 programProject
 programProjectionSchema
 programSave
 programTicketLinkSchema
+programViewDelete
+programViewList
+programViewSave
+programViewSchema
 projectInit
 projectMigrate
 projectShow
@@ -213,6 +225,7 @@ serializeAgent
 serializeConfig
 serializeEvent
 serializeNote
+serializeProgramView
 serializeRelease
 serializeSprint
 serializeTemplate

@@ -359,20 +359,26 @@ async function serve(folder: Folder): Promise<{ child: ChildProcess; link: strin
   return { child, link };
 }
 
-/**
- * A folder holding `claude`, which starts the fake agent, to put first on the PATH. A shell
- * script, as end-to-end tests run on Linux and macOS only.
- */
+/** A folder holding a platform launcher for the fake agent, to put first on the PATH. */
 function fakeClaudeOnPath(folder: Folder): string {
   const bin = join(folder.root, 'bin');
   mkdirSync(bin, { recursive: true });
-  writeFileSync(
-    join(bin, 'claude'),
-    `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}" "$@"\n`,
-    {
-      mode: 0o755,
-    },
-  );
+  if (process.platform === 'win32') {
+    // The conductor deliberately starts .cmd agents through its escaped cmd.exe launcher.
+    // Use that same supported path here instead of a POSIX-only shim so process/E2E journeys
+    // can run on Windows without weakening the production no-shell spawn contract.
+    const batchPath = (path: string) => path.replace(/%/g, '%%');
+    writeFileSync(
+      join(bin, 'claude.cmd'),
+      `@echo off\r\n"${batchPath(process.execPath)}" "${batchPath(FAKE_AGENT)}" %*\r\nexit /b %ERRORLEVEL%\r\n`,
+    );
+  } else {
+    writeFileSync(
+      join(bin, 'claude'),
+      `#!/bin/sh\nexec "${process.execPath}" "${FAKE_AGENT}" "$@"\n`,
+      { mode: 0o755 },
+    );
+  }
   return bin;
 }
 

@@ -70,7 +70,10 @@ export type ResponsesEvent =
 /** Runtime boundary: provider requests are built server-side, but still treated as untrusted. */
 export function validateResponsesRequest(value: ResponsesRequest): ResponsesRequest {
   const fail = () =>
-    new ProviderFailure('PROVIDER_BAD_REQUEST', 'Clara could not safely prepare this model request.');
+    new ProviderFailure(
+      'PROVIDER_BAD_REQUEST',
+      'Clara could not safely prepare this model request.',
+    );
   if (
     typeof value !== 'object' ||
     value === null ||
@@ -78,6 +81,7 @@ export function validateResponsesRequest(value: ResponsesRequest): ResponsesRequ
     typeof value.model !== 'string' ||
     value.model.length < 1 ||
     value.model.length > 200 ||
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
     /[\u0000-\u0020\u007f]/u.test(value.model) ||
     typeof value.instructions !== 'string' ||
     value.instructions.length === 0 ||
@@ -125,17 +129,13 @@ export function validateResponsesRequest(value: ResponsesRequest): ResponsesRequ
   if (
     typeof value.tool_choice === 'object' &&
     value.tool_choice !== null &&
-    (tools.length !== 1 ||
-      (tools[0] as Record<string, unknown>).name !== value.tool_choice.name)
+    (tools.length !== 1 || (tools[0] as Record<string, unknown>).name !== value.tool_choice.name)
   ) {
     throw fail();
   }
   if (
     value.input.some(
-      (record) =>
-        typeof record !== 'object' ||
-        record === null ||
-        Array.isArray(record),
+      (record) => typeof record !== 'object' || record === null || Array.isArray(record),
     )
   ) {
     throw fail();
@@ -157,7 +157,10 @@ export function validateResponsesRequest(value: ResponsesRequest): ResponsesRequ
     encoder.encode(toolJson).byteLength > MAX_TOOL_BYTES ||
     encoder.encode(requestJson).byteLength > MAX_REQUEST_BYTES
   ) {
-    throw new ProviderFailure('PROVIDER_OUTPUT_LIMIT', 'The selected item context is too large to send.');
+    throw new ProviderFailure(
+      'PROVIDER_OUTPUT_LIMIT',
+      'The selected item context is too large to send.',
+    );
   }
   return value;
 }

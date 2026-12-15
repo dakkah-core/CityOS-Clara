@@ -82,7 +82,12 @@ export function ProgramSchedule({
             and unknown scheduling state are labeled unknown. The axis spans all loaded dated items,
             including items beyond the visible limit.
           </p>
-          <div class={css.scheduleScroll}>
+          <section
+            class={css.scheduleScroll}
+            aria-label="Scrollable recorded program timeline"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users need to scroll this overflow container.
+            tabIndex={0}
+          >
             {/* biome-ignore lint/a11y/useSemanticElements: SVG groups expose individually keyboard-selectable schedule items. */}
             <svg
               class={css.scheduleCanvas}
@@ -115,7 +120,8 @@ export function ProgramSchedule({
                 const from = start === undefined ? undefined : xOf(start);
                 const to = due === undefined ? undefined : xOf(due);
                 const title = item.title.length > 20 ? `${item.title.slice(0, 19)}…` : item.title;
-                const spoken = `${item.title}, schedule ${state}, start ${item.start_date ?? 'unknown'}, due ${item.due_date ?? 'unknown'}`;
+                const visibleTitle = `${title}${state === 'unknown' ? ' (unknown)' : ''}`;
+                const spoken = `${visibleTitle}; full title ${item.title}; schedule ${state}, start ${item.start_date ?? 'unknown'}, due ${item.due_date ?? 'unknown'}`;
                 return (
                   // biome-ignore lint/a11y/useSemanticElements: SVG requires an interactive group for each drawn row.
                   <g
@@ -143,8 +149,7 @@ export function ProgramSchedule({
                       rx="4"
                     />
                     <text class={css.mapNodeMeta} x="8" y={y + 4}>
-                      {title}
-                      {state === 'unknown' ? ' (unknown)' : ''}
+                      {visibleTitle}
                     </text>
                     {from !== undefined && to !== undefined ? (
                       <line class={css.scheduleBar} x1={from} x2={to} y1={y} y2={y} />
@@ -170,7 +175,7 @@ export function ProgramSchedule({
                 );
               })}
             </svg>
-          </div>
+          </section>
           <table class={css.table}>
             <caption>Recorded dates for visible items</caption>
             <thead>

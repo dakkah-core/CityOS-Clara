@@ -4,21 +4,14 @@ import { fail } from '../errors.js';
 import { slugSchema } from '../model/schemas.js';
 import { refuseUnsafeKeys } from './model.js';
 import { PROGRAM_QUERY_LIMIT, programQueryError } from './query.js';
+import type { ProgramTableSortDirection, ProgramTableSortKey } from './view-fields.js';
+import { PROGRAM_TABLE_SORT_KEYS } from './view-fields.js';
+
+export type { ProgramTableSortDirection, ProgramTableSortKey } from './view-fields.js';
+export { PROGRAM_TABLE_SORT_KEYS } from './view-fields.js';
 
 export const PROGRAM_VIEW_LIMIT = 100;
 export const PROGRAM_VIEW_FILE_LIMIT = 32_768;
-
-export const PROGRAM_TABLE_SORT_KEYS = [
-  'title',
-  'kind',
-  'status',
-  'progress',
-  'owner',
-  'ticket',
-] as const;
-
-export type ProgramTableSortKey = (typeof PROGRAM_TABLE_SORT_KEYS)[number];
-export type ProgramTableSortDirection = 'asc' | 'desc';
 
 export const programTableSortSchema = z.object({
   key: z.enum(PROGRAM_TABLE_SORT_KEYS),

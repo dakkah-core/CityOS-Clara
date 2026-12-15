@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COMMANDS } from '../../../cli/commands.js';
+import { COMMANDS, GROUPS } from '../../../cli/commands.js';
 import { commandFlags, GLOBAL_HELP } from '../../../cli/flags.js';
 import { anchor, cell, cliReference, prose } from '../../../cli/reference.js';
 import { ClaraError, ERROR_CODES, type ErrorCode } from '../../../library/errors.js';
@@ -47,7 +47,11 @@ describe('the CLI reference', () => {
     const described = lines
       .filter((line) => line.startsWith('### clara '))
       .map((line) => line.slice('### clara '.length));
-    expect(described).toEqual(COMMANDS.map((command) => command.name));
+    expect(described).toEqual(
+      GROUPS.flatMap((group) =>
+        COMMANDS.filter((command) => command.group === group).map((command) => command.name),
+      ),
+    );
   });
 
   it('lists every global flag', () => {

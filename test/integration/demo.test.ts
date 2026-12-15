@@ -15,6 +15,7 @@ import {
   type PreparedDemo,
   prepareDemo,
 } from '../../library/conductor/demo.js';
+import { isClaraError } from '../../library/errors.js';
 import { parseCriteria } from '../../library/format/body.js';
 import { execute } from '../../library/ops/engine.js';
 import { loadBoard } from '../../library/ops/load.js';
@@ -206,12 +207,22 @@ describe('the demo', { timeout: 180_000 }, () => {
         const board = await loadBoard(demo.session.storage);
         for (const { id, status } of board.tickets.values()) {
           if (status === 'blocked') {
-            await execute(ticketAnswer, demo.session, demo.lead, {
-              id,
-              answer: 'Whoever is first in the list.',
-            });
+            try {
+              await execute(ticketAnswer, demo.session, demo.lead, {
+                id,
+                answer: 'Whoever is first in the list.',
+              });
+            } catch (error) {
+              // The demo can move a ticket between this poll and the answer operation. That
+              // status conflict is an expected race for this concurrent person actor.
+              if (!isClaraError(error) || error.code !== 'ANSWER_STATUS') throw error;
+            }
           } else if (status === 'in_review') {
-            await execute(ticketApprove, demo.session, demo.lead, { id });
+            try {
+              await execute(ticketApprove, demo.session, demo.lead, { id });
+            } catch (error) {
+              if (!isClaraError(error) || error.code !== 'APPROVE_STATUS') throw error;
+            }
           }
         }
         await new Promise((resolve) => setTimeout(resolve, 50));

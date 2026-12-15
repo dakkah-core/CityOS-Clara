@@ -49,16 +49,19 @@ Review
   reject <id> <note...>           Reject work in review
 
 Flow
-  next              Find the next ticket to work on
-  board [query...]  Show the board in columns
-  inbox             Show what needs you
-  workspace         Every project in the workspace: in progress, blocked, needs you
-  projects          Every Clara project on this machine, newest first
-  standup           What was done, what is in progress and what is stuck
-  log [ticket]      Show the activity log
-  search <text...>  Find tickets by the words in their id, title or description
-  status            Show the board
-  serve             Open the board in a browser, from this machine only
+  next                       Find the next ticket to work on
+  board [query...]           Show the board in columns
+  inbox                      Show what needs you
+  workspace                  Every project in the workspace: in progress, blocked, needs you
+  projects                   Every Clara project on this machine, newest first
+  standup                    What was done, what is in progress and what is stuck
+  log [ticket]               Show the activity log
+  search <text...>           Find tickets by the words in their id, title or description
+  status                     Show the board
+  program                    Read the program portfolio
+  program project            Resolve program links in the selected Clara board
+  program search [query...]  Search Program records and checked selected-board ticket facts
+  serve                      Open the board in a browser, from this machine only
 
 Planning
   idea                             Show the idea, or save a file as the idea
@@ -106,9 +109,12 @@ Sprints and releases
   release list                   List releases
 
 Views
-  view list                    List saved views
-  view save <name> <query...>  Save a view
-  view delete <name>           Delete a view
+  program view list                    List saved Program query presets
+  program view save <name> [query...]  Save the current Program query as a named preset
+  program view delete <name>           Delete a saved Program preset
+  view list                            List saved views
+  view save <name> <query...>          Save a view
+  view delete <name>                   Delete a view
 
 Agents
   setup <agent>         Give a coding agent what it needs to work the board

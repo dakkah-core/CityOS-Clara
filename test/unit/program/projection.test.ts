@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { execute } from '../../../library/index.js';
 import {
   programLinksForTicket,
+  programLinksForTickets,
   programProject,
   programSave,
 } from '../../../library/ops/program.js';
@@ -9,6 +10,7 @@ import { ticketArchive } from '../../../library/ops/tickets.js';
 import { PROGRAM_PATH } from '../../../library/program/model.js';
 import {
   PROGRAM_LINKS_FOR_TICKET_LIMIT,
+  PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT,
   projectProgramSnapshot,
 } from '../../../library/program/projection.js';
 import type { Storage, StorageEntry, StorageFile } from '../../../library/storage/types.js';
@@ -621,5 +623,314 @@ describe('program.links_for_ticket', () => {
     const error = await board.refuse(programLinksForTicket, PERSON, { id });
 
     expect(error.code).toBe('PARSE_ERROR');
+  });
+});
+
+describe('program.links_for_tickets', () => {
+  it('matches the single-ticket operation for live and archived tickets and reads the portfolio twice', async () => {
+    const board = testBoard();
+    const liveId = await board.create('Batch live ticket');
+    const archivedId = await board.create('Batch archived ticket');
+    await board.run(ticketArchive, PERSON, { id: archivedId });
+    await savePortfolio(board, [
+      { id: 'live-link', title: 'Live link', kind: 'task', ticket_id: liveId },
+      { id: 'archive-link', title: 'Archived link', kind: 'task', ticket_id: archivedId },
+    ]);
+
+    let portfolioReads = 0;
+    const directoryReads = new Map<string, number>();
+    overrideStorage(board, {
+      read: async (path, base) => {
+        if (path === PROGRAM_PATH) portfolioReads += 1;
+        return base.read(path);
+      },
+      list: async (prefix, base) => {
+        directoryReads.set(prefix, (directoryReads.get(prefix) ?? 0) + 1);
+        return base.list(prefix);
+      },
+    });
+    const before = board.storage.snapshot();
+
+    const batch = (
+      await board.run(programLinksForTickets, PERSON, {
+        ticket_ids: [liveId, archivedId, 'GEN-404'],
+      })
+    ).value;
+
+    expect(batch.entries.map((entry) => entry.ticket_id)).toEqual([liveId, archivedId, 'GEN-404']);
+    expect(batch.entries[0]?.answer).toMatchObject({
+      kind: 'value',
+      value: { ticket_archived: false, items: [{ item_id: 'live-link' }] },
+    });
+    expect(batch.entries[1]?.answer).toMatchObject({
+      kind: 'value',
+      value: { ticket_archived: true, items: [{ item_id: 'archive-link' }] },
+    });
+    expect(batch.entries[2]?.answer).toMatchObject({ kind: 'error', error: { code: 'NOT_FOUND' } });
+    expect(portfolioReads).toBe(2);
+    // One board load plus the batch's first and final samples, independent of ticket count.
+    expect(directoryReads.get('tickets')).toBe(3);
+    expect(directoryReads.get('archive')).toBe(3);
+
+    const live = (await board.run(programLinksForTicket, PERSON, { id: liveId })).value;
+    const archived = (await board.run(programLinksForTicket, PERSON, { id: archivedId })).value;
+    const withoutObservation = <T extends { observed_at: string }>({
+      observed_at: _observedAt,
+      ...result
+    }: T) => result;
+    expect(batch.entries[0]?.answer).toMatchObject({ kind: 'value' });
+    expect(
+      withoutObservation(
+        batch.entries[0]?.answer.kind === 'value' ? batch.entries[0].answer.value : live,
+      ),
+    ).toEqual(withoutObservation(live));
+    expect(
+      withoutObservation(
+        batch.entries[1]?.answer.kind === 'value' ? batch.entries[1].answer.value : archived,
+      ),
+    ).toEqual(withoutObservation(archived));
+    expect(board.storage.snapshot()).toEqual(before);
+    expect(programLinksForTickets.callers).toEqual(['person']);
+    expect(programLinksForTickets.doors).toEqual(['rest', 'sdk']);
+    expect(programLinksForTickets.readOnly).toBe(true);
+  });
+
+  it('keeps missing and empty portfolio answers distinct and omits source locations and extensions', async () => {
+    const board = testBoard();
+    const id = await board.create('Batch source privacy');
+    const missing = (await board.run(programLinksForTickets, PERSON, { ticket_ids: [id] })).value
+      .entries[0];
+    expect(missing?.answer).toMatchObject({
+      kind: 'value',
+      value: { exists: false, total_matches: 0, returned: 0, omitted: 0 },
+    });
+    await board.run(programSave, PERSON, {
+      program: { version: 1, items: [], sources: [], relationships: [] },
+    });
+    const empty = (await board.run(programLinksForTickets, PERSON, { ticket_ids: [id] })).value
+      .entries[0];
+    expect(empty?.answer).toMatchObject({
+      kind: 'value',
+      value: { exists: true, total_matches: 0, returned: 0, omitted: 0 },
+    });
+
+    const sourceBoard = testBoard();
+    const sourceTicket = await sourceBoard.create('Synthetic source summary target');
+    await sourceBoard.run(programSave, PERSON, {
+      program: {
+        version: 1,
+        items: [
+          {
+            id: 'source-bound-item',
+            title: 'Source bound item',
+            kind: 'task',
+            ticket_id: sourceTicket,
+            source_ids: ['sensitive-source'],
+            private_extension: 'not projected',
+          },
+        ],
+        sources: [
+          {
+            id: 'sensitive-source',
+            title: 'Synthetic decision record',
+            owner: 'Review group',
+            revision: 'rev-7',
+            observed_at: '2026-12-15T00:00:00Z',
+            classification: 'internal synthetic',
+            uri: 'https://private.example.invalid/source',
+            private_extension: 'not projected',
+          },
+        ],
+        relationships: [],
+      },
+    });
+    const linked = (
+      await sourceBoard.run(programLinksForTickets, PERSON, { ticket_ids: [sourceTicket] })
+    ).value.entries[0];
+    expect(linked?.answer).toMatchObject({
+      kind: 'value',
+      value: {
+        items: [
+          {
+            item_id: 'source-bound-item',
+            program: {
+              sources: [
+                {
+                  id: 'sensitive-source',
+                  title: 'Synthetic decision record',
+                  owner: 'Review group',
+                  revision: 'rev-7',
+                  classification: 'internal synthetic',
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    const projectedJson = JSON.stringify(linked);
+    expect(projectedJson).not.toContain('private.example.invalid');
+    expect(projectedJson).not.toContain('private_extension');
+  });
+
+  it('rejects duplicate IDs after selected-board normalization before reading the portfolio', async () => {
+    const board = testBoard();
+    const id = await board.create('Duplicate batch ID');
+    let portfolioReads = 0;
+    overrideStorage(board, {
+      read: async (path, base) => {
+        if (path === PROGRAM_PATH) portfolioReads += 1;
+        return base.read(path);
+      },
+    });
+
+    const error = await board.refuse(programLinksForTickets, PERSON, {
+      ticket_ids: ['1', id.toLowerCase()],
+    });
+
+    expect(error.code).toBe('INVALID_INPUT');
+    expect(portfolioReads).toBe(0);
+  });
+
+  it('fails the whole batch when one ticket companion changes during the shared samples', async () => {
+    const board = testBoard();
+    const firstId = await board.create('Stable batch ticket');
+    const secondId = await board.create('Racing batch ticket');
+    await savePortfolio(board, [
+      { id: 'first-link', title: 'Stable link', kind: 'task', ticket_id: firstId },
+      { id: 'second-link', title: 'Racing link', kind: 'task', ticket_id: secondId },
+    ]);
+    let archiveLists = 0;
+    overrideStorage(board, {
+      list: async (prefix, base) => {
+        const entries = await base.list(prefix);
+        if (prefix !== 'archive' || ++archiveLists < 3) return entries;
+        return [...entries, { path: `archive/${secondId}.md`, tag: 'external-companion' }];
+      },
+    });
+
+    const error = await board.refuse(programLinksForTickets, PERSON, {
+      ticket_ids: [firstId, secondId],
+    });
+
+    expect(error.code).toBe('CONFLICT');
+  });
+
+  it('fails the whole batch when a missing ticket appears during the read', async () => {
+    const board = testBoard();
+    const existingId = await board.create('Existing batch target');
+    let ticketLists = 0;
+    overrideStorage(board, {
+      list: async (prefix, base) => {
+        const entries = await base.list(prefix);
+        if (prefix !== 'tickets' || ++ticketLists < 3) return entries;
+        return [...entries, { path: 'tickets/GEN-404.md', tag: 'external-appearance' }];
+      },
+    });
+
+    const error = await board.refuse(programLinksForTickets, PERSON, {
+      ticket_ids: [existingId, 'GEN-404'],
+    });
+
+    expect(error.code).toBe('CONFLICT');
+  });
+
+  it('fails the whole batch when a shared live/archive tag listing is unavailable', async () => {
+    const board = testBoard();
+    const id = await board.create('Batch listing failure');
+    let ticketLists = 0;
+    overrideStorage(board, {
+      list: async (prefix, base) => {
+        if (prefix === 'tickets' && ++ticketLists === 2) {
+          throw new Error('synthetic listing failure');
+        }
+        return base.list(prefix);
+      },
+    });
+
+    const error = await board.refuse(programLinksForTickets, PERSON, { ticket_ids: [id] });
+
+    expect(error.code).toBe('STORAGE_ERROR');
+  });
+
+  it('keeps malformed live/archive companions as parse errors for that ticket', async () => {
+    const board = testBoard();
+    const id = await board.create('Batch malformed companion');
+    await board.storage.commit(
+      [{ type: 'write', path: `archive/${id}.md`, content: 'unreadable archive companion' }],
+      'malformed batch companion fixture',
+    );
+
+    const { value } = await board.run(programLinksForTickets, PERSON, { ticket_ids: [id] });
+
+    expect(value.entries[0]?.answer).toMatchObject({
+      kind: 'error',
+      error: { code: 'PARSE_ERROR' },
+    });
+  });
+
+  it('caps serialized batch output and marks every unreturned link answer as LIMIT_EXCEEDED', async () => {
+    const board = testBoard();
+    const ids: string[] = [];
+    for (let index = 0; index < 20; index += 1)
+      ids.push(await board.create(`Batch ticket ${index}`));
+    const long = 'x'.repeat(500);
+    const sources = ['one', 'two', 'three'].map((id) => ({
+      id,
+      title: long,
+      owner: long,
+      revision: long,
+      observed_at: long.slice(0, 128),
+      classification: long,
+    }));
+    const items = ids.flatMap((ticket_id, ticketIndex) =>
+      Array.from({ length: ticketIndex === 0 ? 1 : 20 }, (_, index) => ({
+        id: `item-${ticketIndex}-${index}`,
+        title: `Item ${ticketIndex} ${index}`,
+        kind: 'task',
+        ticket_id,
+        source_ids: ticketIndex === 0 ? [] : ['one', 'two', 'three'],
+      })),
+    );
+    await board.run(programSave, PERSON, {
+      program: { version: 1, items, sources, relationships: [] },
+    });
+
+    const result = (
+      await board.run(programLinksForTickets, PERSON, {
+        ticket_ids: ids,
+        max_bytes: 131_072,
+      })
+    ).value;
+
+    expect(new TextEncoder().encode(JSON.stringify(result)).byteLength).toBeLessThanOrEqual(
+      131_072,
+    );
+    expect(result.entries[0]?.answer).toMatchObject({ kind: 'value' });
+    expect(
+      result.entries
+        .slice(1)
+        .some(
+          (entry) => entry.answer.kind === 'error' && entry.answer.error.code === 'LIMIT_EXCEEDED',
+        ),
+    ).toBe(true);
+    expect(result.entries).toHaveLength(ids.length);
+    expect(PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT).toBe(2_000_000);
+  });
+
+  it('uses the public SDK for people and refuses agent callers without adding an MCP door', async () => {
+    const board = testBoard();
+    const id = await board.create('SDK batch links');
+    const before = board.storage.snapshot();
+
+    const result = await execute(programLinksForTickets, board.session, PERSON, {
+      ticket_ids: [id],
+    });
+
+    expect(result.value.entries[0]?.answer).toMatchObject({ kind: 'value' });
+    expect(board.storage.snapshot()).toEqual(before);
+    expect((await board.refuse(programLinksForTickets, AGENT, { ticket_ids: [id] })).code).toBe(
+      'PERSON_ONLY',
+    );
   });
 });

@@ -1,6 +1,6 @@
 /** Saved Program query presets; the route remains the applied, editable state. */
 import { useEffect, useState } from 'preact/hooks';
-import { slugSchema } from '../../../library/model/schemas.js';
+import { SLUG } from '../../../library/model/ids.js';
 import { programQueryError } from '../../../library/program/query.js';
 import type { ProgramSavedView, ProgramTableSort } from '../../../library/program/view.js';
 import type { CallError } from '../../client/types.js';
@@ -186,7 +186,7 @@ export function SavedProgramViews({
                   ['invalid', 'invalid_query', 'too_large', 'unsupported_version'].includes(
                     diagnostic.state,
                   ) &&
-                  slugSchema.safeParse(diagnosticName).success;
+                  SLUG.test(diagnosticName);
                 return (
                   <li key={`${diagnostic.file_name}-${diagnostic.state}`}>
                     {diagnostic.file_name}: {diagnostic.message}

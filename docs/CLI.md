@@ -2006,7 +2006,7 @@ Deletes one saved Program view file. A supplied file tag fences deletion from a 
 
 | Flag | What it does |
 | --- | --- |
-| `--expected-tag <text>` | none clears it. |
+| `--expected-tag <text>` | The saved view file tag read from `program.view.list`. A changed or missing file is refused; omit only when making a fresh CLI deletion. none clears it. |
 
 ```sh
 clara program view delete payments

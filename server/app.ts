@@ -13,13 +13,15 @@
 import { type Context, Hono } from 'hono';
 import type { ApproveAnswer } from '../library/conductor/approve.js';
 import { fail, isClaraError } from '../library/errors.js';
+import { parseActor } from '../library/model/ids.js';
 import { attachmentAdd, readAttachment } from '../library/ops/attachments.js';
 import type { Result, Session } from '../library/ops/engine.js';
 import { execute } from '../library/ops/engine.js';
 import { findOperation } from '../library/ops/registry.js';
-import { parseActor } from '../library/model/ids.js';
 import { VERSION } from '../library/version.js';
 import type { Assets } from './assets.js';
+import { ProviderFailure } from './assistant/provider.js';
+import type { ProgramAssistantService } from './assistant/service.js';
 import {
   isJson,
   isLocalHost,
@@ -35,8 +37,6 @@ import {
   UPLOAD_LIMIT,
 } from './http.js';
 import type { LiveBoard } from './live.js';
-import { ProgramAssistantService } from './assistant/service.js';
-import { ProviderFailure } from './assistant/provider.js';
 
 /** Who a request acts as, and on which board. */
 export interface Caller {
@@ -125,21 +125,21 @@ function assistantError(error: unknown): { code: string; message: string; status
         ? 400
         : error.code === 'PROVIDER_STALE_CONTEXT'
           ? 409
-        : error.code === 'PROVIDER_AUTH'
-          ? 502
-          : error.code === 'PROVIDER_RATE_LIMIT'
-            ? 429
-            : error.code === 'PROVIDER_MODEL_UNAVAILABLE'
-              ? 409
-              : error.code === 'PROVIDER_TIMEOUT'
-                ? 504
-                : error.code === 'PROVIDER_CANCELLED'
-                  ? 499
-                  : error.code === 'PROVIDER_PROTOCOL'
-                    ? 502
-                    : error.code === 'PROVIDER_OUTPUT_LIMIT'
-                      ? 413
-                      : 503;
+          : error.code === 'PROVIDER_AUTH'
+            ? 502
+            : error.code === 'PROVIDER_RATE_LIMIT'
+              ? 429
+              : error.code === 'PROVIDER_MODEL_UNAVAILABLE'
+                ? 409
+                : error.code === 'PROVIDER_TIMEOUT'
+                  ? 504
+                  : error.code === 'PROVIDER_CANCELLED'
+                    ? 499
+                    : error.code === 'PROVIDER_PROTOCOL'
+                      ? 502
+                      : error.code === 'PROVIDER_OUTPUT_LIMIT'
+                        ? 413
+                        : 503;
     return { code: error.code, message: error.message, status };
   }
   if (error instanceof Error && error.message.startsWith('The local model preference')) {
@@ -259,7 +259,7 @@ export function createApp(options: AppOptions): Hono {
       } catch {
         return refuse(c, 'BAD_JSON');
       }
-      const caller = await person(c.req.raw);
+      await person(c.req.raw);
       if (
         typeof input !== 'object' ||
         input === null ||
@@ -269,7 +269,13 @@ export function createApp(options: AppOptions): Hono {
         ((input as { expected_tag?: unknown }).expected_tag !== null &&
           typeof (input as { expected_tag?: unknown }).expected_tag !== 'string')
       ) {
-        return c.json({ ok: false, error: { code: 'INVALID_INPUT', message: 'Choose a listed OpenCodex model.' } }, 400);
+        return c.json(
+          {
+            ok: false,
+            error: { code: 'INVALID_INPUT', message: 'Choose a listed OpenCodex model.' },
+          },
+          400,
+        );
       }
       const model = (input as { model: string }).model;
       const expectedTag = (input as { expected_tag: string | null }).expected_tag;
@@ -278,7 +284,10 @@ export function createApp(options: AppOptions): Hono {
         return c.json({ ok: true, value });
       } catch (error) {
         const safe = assistantError(error);
-        return c.json({ ok: false, error: { code: safe.code, message: safe.message } }, safe.status as 400);
+        return c.json(
+          { ok: false, error: { code: safe.code, message: safe.message } },
+          safe.status as 400,
+        );
       }
     });
 
@@ -311,7 +320,11 @@ export function createApp(options: AppOptions): Hono {
           } catch (error) {
             if (!abort.signal.aborted) {
               const safe = assistantError(error);
-              controller.enqueue(encoder.encode(`event: error\ndata: ${JSON.stringify({ type: 'error', code: safe.code, message: safe.message })}\n\n`));
+              controller.enqueue(
+                encoder.encode(
+                  `event: error\ndata: ${JSON.stringify({ type: 'error', code: safe.code, message: safe.message })}\n\n`,
+                ),
+              );
             }
             controller.close();
           }

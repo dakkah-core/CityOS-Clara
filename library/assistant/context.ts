@@ -1,5 +1,5 @@
-import type { Program, ProgramItem, ProgramSource } from '../program/model.js';
 import { visible } from '../context/fence.js';
+import type { Program, ProgramItem, ProgramSource } from '../program/model.js';
 
 export const PROGRAM_ASSISTANT_SOURCE_LIMIT = 3;
 export const PROGRAM_ASSISTANT_ITEM_CATEGORY =
@@ -35,12 +35,10 @@ export function programAssistantSources(
   item: ProgramItem,
 ): ProgramAssistantSourceMetadata[] {
   const byId = new Map(program.sources.map((source) => [source.id, source]));
-  return (item.source_ids ?? [])
-    .slice(0, PROGRAM_ASSISTANT_SOURCE_LIMIT)
-    .flatMap((id) => {
-      const source = byId.get(id);
-      return source === undefined ? [] : [sourceMetadata(source)];
-    });
+  return (item.source_ids ?? []).slice(0, PROGRAM_ASSISTANT_SOURCE_LIMIT).flatMap((id) => {
+    const source = byId.get(id);
+    return source === undefined ? [] : [sourceMetadata(source)];
+  });
 }
 
 /** Only values serialized into the model prompt; opaque revision fences stay local to Clara. */
@@ -86,7 +84,9 @@ export function programAssistantDisclosureCategories(
     PROGRAM_ASSISTANT_ITEM_CATEGORY,
     ...(item.ticket_id == null
       ? []
-      : [`The item’s recorded ticket reference ${item.ticket_id}; it is not resolved ticket data.`]),
+      : [
+          `The item’s recorded ticket reference ${item.ticket_id}; it is not resolved ticket data.`,
+        ]),
     ...programAssistantSourceCategories(programAssistantSources(program, item)),
     `${PROGRAM_ASSISTANT_QUESTION_CATEGORY} ${JSON.stringify(safeProgramAssistantQuestion(question))}`,
   ];

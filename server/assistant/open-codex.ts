@@ -1,9 +1,4 @@
-import type {
-  ModelProvider,
-  ProviderModel,
-  ResponsesEvent,
-  ResponsesRequest,
-} from './provider.js';
+import type { ModelProvider, ProviderModel, ResponsesEvent, ResponsesRequest } from './provider.js';
 import { ProviderFailure, validateResponsesRequest } from './provider.js';
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:10100/v1';
@@ -12,6 +7,7 @@ const ERROR_BODY_LIMIT = 8_192;
 const STREAM_LIMIT = 512_000;
 const FRAME_LIMIT = 64_000;
 const DEFAULT_TIMEOUT_MS = 90_000;
+const PROVIDER_TEXT_LIMIT = 64_000;
 
 export interface OpenCodexOptions {
   /** Read from Clara's process environment, never from a browser request or board config. */
@@ -61,7 +57,11 @@ function providerError(status: number | undefined, rawCode?: unknown): ProviderF
     code !== undefined &&
     ['rate_limit_exceeded', 'rate_limit_error', 'billing_hard_limit_reached'].includes(code)
   ) {
-    return new ProviderFailure('PROVIDER_RATE_LIMIT', 'OpenCodex or the selected model is rate limited.', status);
+    return new ProviderFailure(
+      'PROVIDER_RATE_LIMIT',
+      'OpenCodex or the selected model is rate limited.',
+      status,
+    );
   }
   if (
     code !== undefined &&
@@ -73,30 +73,62 @@ function providerError(status: number | undefined, rawCode?: unknown): ProviderF
     code !== undefined &&
     ['model_not_found', 'model_not_available', 'deployment_not_found'].includes(code)
   ) {
-    return new ProviderFailure('PROVIDER_MODEL_UNAVAILABLE', 'The selected model is no longer available.', status);
+    return new ProviderFailure(
+      'PROVIDER_MODEL_UNAVAILABLE',
+      'The selected model is no longer available.',
+      status,
+    );
   }
   if (code !== undefined && ['request_timeout', 'timeout'].includes(code)) {
-    return new ProviderFailure('PROVIDER_TIMEOUT', 'OpenCodex did not answer before the time limit.', status);
+    return new ProviderFailure(
+      'PROVIDER_TIMEOUT',
+      'OpenCodex did not answer before the time limit.',
+      status,
+    );
   }
   if (code !== undefined && ['invalid_request_error', 'bad_request'].includes(code)) {
-    return new ProviderFailure('PROVIDER_BAD_REQUEST', 'OpenCodex did not accept Clara’s request.', status);
+    return new ProviderFailure(
+      'PROVIDER_BAD_REQUEST',
+      'OpenCodex did not accept Clara’s request.',
+      status,
+    );
   }
   if (status === 401 || status === 403) {
     return new ProviderFailure('PROVIDER_AUTH', 'OpenCodex refused Clara’s local request.', status);
   }
   if (status === 429) {
-    return new ProviderFailure('PROVIDER_RATE_LIMIT', 'OpenCodex or the selected model is rate limited.', status);
+    return new ProviderFailure(
+      'PROVIDER_RATE_LIMIT',
+      'OpenCodex or the selected model is rate limited.',
+      status,
+    );
   }
   if (status === 404) {
-    return new ProviderFailure('PROVIDER_MODEL_UNAVAILABLE', 'The selected model or Responses route is unavailable.', status);
+    return new ProviderFailure(
+      'PROVIDER_MODEL_UNAVAILABLE',
+      'The selected model or Responses route is unavailable.',
+      status,
+    );
   }
   if (status !== undefined && status >= 500) {
-    return new ProviderFailure('PROVIDER_UNAVAILABLE', 'OpenCodex could not complete the request.', status);
+    return new ProviderFailure(
+      'PROVIDER_UNAVAILABLE',
+      'OpenCodex could not complete the request.',
+      status,
+    );
   }
   if (status === 400 || status === 422) {
-    return new ProviderFailure('PROVIDER_BAD_REQUEST', 'OpenCodex did not accept Clara’s request.', status);
+    return new ProviderFailure(
+      'PROVIDER_BAD_REQUEST',
+      'OpenCodex did not accept Clara’s request.',
+      status,
+    );
   }
-  return new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex returned an unrecognized provider failure.', status);
+  return new ProviderFailure(
+    'PROVIDER_PROTOCOL',
+    'OpenCodex returned an unrecognized provider failure.',
+    status,
+  );
 }
 
 async function boundedText(response: Response, limit: number): Promise<string> {
@@ -112,7 +144,10 @@ async function boundedText(response: Response, limit: number): Promise<string> {
       size += value.byteLength;
       if (size > limit) {
         await reader.cancel().catch(() => undefined);
-        throw new ProviderFailure('PROVIDER_OUTPUT_LIMIT', 'OpenCodex returned an oversized response.');
+        throw new ProviderFailure(
+          'PROVIDER_OUTPUT_LIMIT',
+          'OpenCodex returned an oversized response.',
+        );
       }
       chunks.push(value);
     }
@@ -163,16 +198,25 @@ async function* dataFrames(
       if (done) break;
       total += value.byteLength;
       if (total > STREAM_LIMIT) {
-        throw new ProviderFailure('PROVIDER_OUTPUT_LIMIT', 'The OpenCodex reply exceeded Clara’s limit.');
+        throw new ProviderFailure(
+          'PROVIDER_OUTPUT_LIMIT',
+          'The OpenCodex reply exceeded Clara’s limit.',
+        );
       }
       // The total stream and retained partial frame are both bounded before concatenation.
       if (encoder.encode(buffer).byteLength + value.byteLength > STREAM_LIMIT) {
-        throw new ProviderFailure('PROVIDER_OUTPUT_LIMIT', 'The OpenCodex reply exceeded Clara’s limit.');
+        throw new ProviderFailure(
+          'PROVIDER_OUTPUT_LIMIT',
+          'The OpenCodex reply exceeded Clara’s limit.',
+        );
       }
       try {
         buffer += decoder.decode(value, { stream: true });
       } catch {
-        throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex returned invalid UTF-8 in its stream.');
+        throw new ProviderFailure(
+          'PROVIDER_PROTOCOL',
+          'OpenCodex returned invalid UTF-8 in its stream.',
+        );
       }
       for (;;) {
         const match = /\r\n\r\n|\n\n|\r\r/u.exec(buffer);
@@ -180,13 +224,19 @@ async function* dataFrames(
         const frame = buffer.slice(0, match.index);
         buffer = buffer.slice(match.index + match[0].length);
         if (encoder.encode(frame).byteLength > FRAME_LIMIT) {
-          throw new ProviderFailure('PROVIDER_OUTPUT_LIMIT', 'An OpenCodex event exceeded Clara’s limit.');
+          throw new ProviderFailure(
+            'PROVIDER_OUTPUT_LIMIT',
+            'An OpenCodex event exceeded Clara’s limit.',
+          );
         }
         const data = dataFrom(frame);
         if (data !== '') yield data;
       }
       if (encoder.encode(buffer).byteLength > FRAME_LIMIT) {
-        throw new ProviderFailure('PROVIDER_OUTPUT_LIMIT', 'An OpenCodex event exceeded Clara’s limit.');
+        throw new ProviderFailure(
+          'PROVIDER_OUTPUT_LIMIT',
+          'An OpenCodex event exceeded Clara’s limit.',
+        );
       }
       if (signal.aborted) {
         throw new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
@@ -195,7 +245,10 @@ async function* dataFrames(
     try {
       buffer += decoder.decode();
     } catch {
-      throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex returned invalid UTF-8 in its stream.');
+      throw new ProviderFailure(
+        'PROVIDER_PROTOCOL',
+        'OpenCodex returned invalid UTF-8 in its stream.',
+      );
     }
     if (buffer !== '') {
       const data = dataFrom(buffer);
@@ -208,7 +261,11 @@ async function* dataFrames(
 }
 
 function modelsFrom(value: unknown): ProviderModel[] {
-  if (typeof value !== 'object' || value === null || !Array.isArray((value as { data?: unknown }).data)) {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !Array.isArray((value as { data?: unknown }).data)
+  ) {
     throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex returned an unreadable model list.');
   }
   const ids = new Set<string>();
@@ -220,6 +277,7 @@ function modelsFrom(value: unknown): ProviderModel[] {
       typeof id !== 'string' ||
       id.length === 0 ||
       id.length > 200 ||
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
       /[\u0000-\u0020\u007f]/u.test(id) ||
       ids.has(id)
     ) {
@@ -231,18 +289,108 @@ function modelsFrom(value: unknown): ProviderModel[] {
   return models;
 }
 
-function usageFrom(value: unknown): { input_tokens?: number; output_tokens?: number; total_tokens?: number } | undefined {
+function usageFrom(
+  value: unknown,
+): { input_tokens?: number; output_tokens?: number; total_tokens?: number } | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const usage = value as Record<string, unknown>;
   const result: { input_tokens?: number; output_tokens?: number; total_tokens?: number } = {};
   for (const key of ['input_tokens', 'output_tokens', 'total_tokens'] as const) {
     const count = usage[key];
-    if (Number.isSafeInteger(count) && typeof count === 'number' && count >= 0 && count <= 10_000_000) {
+    if (
+      Number.isSafeInteger(count) &&
+      typeof count === 'number' &&
+      count >= 0 &&
+      count <= 10_000_000
+    ) {
       result[key] = count;
     }
   }
   return Object.keys(result).length === 0 ? undefined : result;
 }
+
+const METADATA_CONTROL_KEYS = new Set([
+  'model',
+  'openai_model',
+  'server_model',
+  'turn_state',
+  'x_codex_turn_state',
+  'openai_verification_recommendation',
+  'openai_chatgpt_moderation_metadata',
+  'safety_buffering',
+  'safety_buffering_released',
+]);
+
+function hasControlKey(value: unknown, includeType: boolean): boolean {
+  const pending: unknown[] = [value];
+  let visited = 0;
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (typeof current !== 'object' || current === null) continue;
+    if (++visited > 2_048) return true;
+    if (Array.isArray(current)) {
+      for (const entry of current) pending.push(entry);
+      continue;
+    }
+    for (const [rawKey, child] of Object.entries(current)) {
+      const key = rawKey.toLowerCase().replaceAll('-', '_');
+      if (METADATA_CONTROL_KEYS.has(key) || (includeType && key === 'type')) return true;
+      if (typeof child === 'object' && child !== null) pending.push(child);
+    }
+  }
+  return false;
+}
+
+function assertMetadataSupported(record: Record<string, unknown>): void {
+  if (
+    Object.hasOwn(record, 'safety_buffering') ||
+    hasControlKey(record.metadata, true) ||
+    hasControlKey(record.headers, false) ||
+    ['model', 'server_model', 'turn_state'].some((key) => Object.hasOwn(record, key))
+  ) {
+    // These fields can alter model identity, verification, moderation, or safety buffering.
+    // Clara does not implement those policies, so never stream or apply a response carrying them.
+    throw new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'OpenCodex returned metadata Clara cannot safely interpret.',
+    );
+  }
+}
+
+function assertCodexTurnStateSideband(record: Record<string, unknown>): void {
+  const keys = Object.keys(record).sort();
+  const headers = record.headers;
+  const headerKeys =
+    typeof headers === 'object' && headers !== null && !Array.isArray(headers)
+      ? Object.keys(headers).sort()
+      : [];
+  const turnState =
+    typeof headers === 'object' && headers !== null && !Array.isArray(headers)
+      ? (headers as Record<string, unknown>)['x-codex-turn-state']
+      : undefined;
+
+  // Clara issues one request per Ask and has no same-turn continuation/retry. The exact
+  // observed sticky-routing header is therefore irrelevant here, but accepting any other
+  // Codex metadata shape would risk dropping a control Clara has not reviewed.
+  if (
+    keys.length !== 2 ||
+    keys[0] !== 'headers' ||
+    keys[1] !== 'type' ||
+    record.type !== 'codex.response.metadata' ||
+    headerKeys.length !== 1 ||
+    headerKeys[0] !== 'x-codex-turn-state' ||
+    typeof turnState !== 'string' ||
+    turnState.length === 0 ||
+    turnState.length > 4_096
+  ) {
+    throw new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'OpenCodex returned unsupported turn-routing metadata.',
+    );
+  }
+}
+
+const METADATA_EVENTS = new Set(['codex.response.metadata', 'response.metadata']);
 
 const INTERIM_EVENTS = new Set([
   'response.created',
@@ -257,6 +405,9 @@ const INTERIM_EVENTS = new Set([
   'response.refusal.delta',
   'response.refusal.done',
   'response.reasoning_summary_text.delta',
+  // OpenCodex adds this exact Codex-only accounting event. Its payload is discarded and never
+  // becomes user-facing quota state. Do not broaden this to a codex.* wildcard.
+  'codex.rate_limits',
 ]);
 
 /** OpenCodex over loopback, using the OpenAI Responses API and no Codex CLI process. */
@@ -295,13 +446,22 @@ export class OpenCodexResponsesProvider implements ModelProvider {
       return new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
     }
     if (timeout?.aborted || (error instanceof DOMException && error.name === 'TimeoutError')) {
-      return new ProviderFailure('PROVIDER_TIMEOUT', 'OpenCodex did not answer before the time limit.');
+      return new ProviderFailure(
+        'PROVIDER_TIMEOUT',
+        'OpenCodex did not answer before the time limit.',
+      );
     }
     if (error instanceof DOMException && error.name === 'AbortError') {
-      return new ProviderFailure('PROVIDER_TIMEOUT', 'The OpenCodex request stopped before completion.');
+      return new ProviderFailure(
+        'PROVIDER_TIMEOUT',
+        'The OpenCodex request stopped before completion.',
+      );
     }
     if (error instanceof TypeError) {
-      return new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex returned an invalid streamed response.');
+      return new ProviderFailure(
+        'PROVIDER_PROTOCOL',
+        'OpenCodex returned an invalid streamed response.',
+      );
     }
     return new ProviderFailure('PROVIDER_UNAVAILABLE', 'OpenCodex could not be reached.');
   }
@@ -325,7 +485,10 @@ export class OpenCodexResponsesProvider implements ModelProvider {
       try {
         json = JSON.parse(text);
       } catch {
-        throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex returned an unreadable model list.');
+        throw new ProviderFailure(
+          'PROVIDER_PROTOCOL',
+          'OpenCodex returned an unreadable model list.',
+        );
       }
       return modelsFrom(json);
     } catch (error) {
@@ -340,7 +503,11 @@ export class OpenCodexResponsesProvider implements ModelProvider {
     try {
       response = await this.fetcher(this.url('responses'), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream', ...this.headers },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          ...this.headers,
+        },
         redirect: 'error',
         cache: 'no-store',
         signal: scoped.signal,
@@ -353,12 +520,21 @@ export class OpenCodexResponsesProvider implements ModelProvider {
       const code = await errorCode(response);
       throw providerError(response.status, code);
     }
-    if (response.body === null || !(response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) {
+    if (
+      response.body === null ||
+      !(response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')
+    ) {
       await response.body?.cancel().catch(() => undefined);
-      throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex did not start a streamed Responses reply.');
+      throw new ProviderFailure(
+        'PROVIDER_PROTOCOL',
+        'OpenCodex did not start a streamed Responses reply.',
+      );
     }
 
     let completed = false;
+    let completion: Extract<ResponsesEvent, { type: 'completed' }> | undefined;
+    const textDeltas: string[] = [];
+    let textCharacters = 0;
     try {
       for await (const raw of dataFrames(response.body, scoped.signal)) {
         if (raw === '[DONE]') continue;
@@ -366,26 +542,48 @@ export class OpenCodexResponsesProvider implements ModelProvider {
         try {
           event = JSON.parse(raw);
         } catch {
-          throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent a malformed stream event.');
+          throw new ProviderFailure(
+            'PROVIDER_PROTOCOL',
+            'OpenCodex sent a malformed stream event.',
+          );
         }
-        if (typeof event !== 'object' || event === null || typeof (event as { type?: unknown }).type !== 'string') {
-          throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent an unrecognized stream event.');
+        if (
+          typeof event !== 'object' ||
+          event === null ||
+          typeof (event as { type?: unknown }).type !== 'string'
+        ) {
+          throw new ProviderFailure(
+            'PROVIDER_PROTOCOL',
+            'OpenCodex sent an unrecognized stream event.',
+          );
         }
         const record = event as Record<string, unknown>;
         const type = record.type;
-        if (completed) throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent data after completion.');
+        if (completed)
+          throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent data after completion.');
         if (type === 'response.output_text.delta') {
           if (typeof record.delta !== 'string') {
             throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent an invalid text event.');
           }
-          yield { type: 'text_delta', delta: record.delta };
+          textCharacters += record.delta.length;
+          if (textCharacters > PROVIDER_TEXT_LIMIT) {
+            throw new ProviderFailure(
+              'PROVIDER_OUTPUT_LIMIT',
+              'The OpenCodex reply exceeded Clara’s display limit.',
+            );
+          }
+          // Hold text until the complete stream and its metadata have both been validated. This
+          // prevents partial output escaping before a later safety/verification directive.
+          textDeltas.push(record.delta);
         } else if (type === 'response.failed' || type === 'error') {
-          const responseValue = typeof record.response === 'object' && record.response !== null
-            ? (record.response as Record<string, unknown>)
-            : undefined;
-          const errorValue = typeof record.error === 'object' && record.error !== null
-            ? (record.error as Record<string, unknown>)
-            : responseValue?.error as Record<string, unknown> | undefined;
+          const responseValue =
+            typeof record.response === 'object' && record.response !== null
+              ? (record.response as Record<string, unknown>)
+              : undefined;
+          const errorValue =
+            typeof record.error === 'object' && record.error !== null
+              ? (record.error as Record<string, unknown>)
+              : (responseValue?.error as Record<string, unknown> | undefined);
           throw providerError(
             typeof errorValue?.status === 'number'
               ? errorValue.status
@@ -395,44 +593,76 @@ export class OpenCodexResponsesProvider implements ModelProvider {
             errorValue?.code ?? errorValue?.type,
           );
         } else if (type === 'response.incomplete') {
-          throw new ProviderFailure('PROVIDER_INCOMPLETE', 'OpenCodex returned an incomplete reply.');
+          throw new ProviderFailure(
+            'PROVIDER_INCOMPLETE',
+            'OpenCodex returned an incomplete reply.',
+          );
         } else if (type === 'response.completed') {
           const result = record.response;
           if (typeof result !== 'object' || result === null) {
-            throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex completed without a response object.');
+            throw new ProviderFailure(
+              'PROVIDER_PROTOCOL',
+              'OpenCodex completed without a response object.',
+            );
           }
           const completedResponse = result as Record<string, unknown>;
-          if (completedResponse.status !== 'completed' || !Array.isArray(completedResponse.output)) {
-            throw new ProviderFailure('PROVIDER_INCOMPLETE', 'OpenCodex did not complete the response.');
+          assertMetadataSupported(completedResponse);
+          if (
+            completedResponse.status !== 'completed' ||
+            !Array.isArray(completedResponse.output)
+          ) {
+            throw new ProviderFailure(
+              'PROVIDER_INCOMPLETE',
+              'OpenCodex did not complete the response.',
+            );
           }
           const id = typeof completedResponse.id === 'string' ? completedResponse.id : undefined;
           const usage = usageFrom(completedResponse.usage);
           completed = true;
-          yield {
+          completion = {
             type: 'completed',
             ...(id === undefined ? {} : { response_id: id }),
             output: completedResponse.output,
             ...(usage === undefined ? {} : { usage }),
           };
+        } else if (typeof type === 'string' && METADATA_EVENTS.has(type)) {
+          if (type === 'codex.response.metadata') assertCodexTurnStateSideband(record);
+          else assertMetadataSupported(record);
         } else if (typeof type === 'string' && INTERIM_EVENTS.has(type)) {
-          continue;
         } else {
-          throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent an unsupported stream event.');
+          throw new ProviderFailure(
+            'PROVIDER_PROTOCOL',
+            'OpenCodex sent an unsupported stream event.',
+          );
         }
       }
     } catch (error) {
       throw this.failure(error, signal, scoped.timeout);
     }
     if (!completed) {
-      if (signal.aborted) throw new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
-      if (scoped.timeout.aborted) throw new ProviderFailure('PROVIDER_TIMEOUT', 'OpenCodex did not answer before the time limit.');
-      throw new ProviderFailure('PROVIDER_INCOMPLETE', 'OpenCodex ended before the reply completed.');
+      if (signal.aborted)
+        throw new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
+      if (scoped.timeout.aborted)
+        throw new ProviderFailure(
+          'PROVIDER_TIMEOUT',
+          'OpenCodex did not answer before the time limit.',
+        );
+      throw new ProviderFailure(
+        'PROVIDER_INCOMPLETE',
+        'OpenCodex ended before the reply completed.',
+      );
     }
+    for (const delta of textDeltas) yield { type: 'text_delta', delta };
+    if (completion !== undefined) yield completion;
   }
 }
 
-export function openCodexFromEnv(env: Readonly<Record<string, string | undefined>>): OpenCodexResponsesProvider {
+export function openCodexFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): OpenCodexResponsesProvider {
   return new OpenCodexResponsesProvider({
-    ...(env.OPENCODEX_API_AUTH_TOKEN === undefined ? {} : { authToken: env.OPENCODEX_API_AUTH_TOKEN }),
+    ...(env.OPENCODEX_API_AUTH_TOKEN === undefined
+      ? {}
+      : { authToken: env.OPENCODEX_API_AUTH_TOKEN }),
   });
 }

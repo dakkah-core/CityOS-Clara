@@ -8,7 +8,6 @@ import {
   programViewPath,
   ticketPath,
 } from '../format/paths.js';
-import { normalizeTicketId } from '../model/ids.js';
 import { slugSchema } from '../model/schemas.js';
 import { assertJsonValue, previewProgramMerge } from '../program/merge.js';
 import {
@@ -23,10 +22,12 @@ import {
   serializeProgram,
   validateProgram,
 } from '../program/model.js';
-import { calculateProgramProgress } from '../program/progress.js';
 import {
-  PROGRAM_LINKS_FOR_TICKET_LIMIT,
+  PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT,
+  PROGRAM_LINKS_FOR_TICKETS_MIN_BYTES,
+  prepareProgramTicketLinks,
   programLinksForTicketSchema,
+  programLinksForTicketsSchema,
   programProjectionPaths,
   programProjectionSchema,
   projectProgramSnapshot,
@@ -46,6 +47,12 @@ import {
 import type { StorageEntry, StorageFile } from '../storage/types.js';
 import { idIn } from './common.js';
 import { defineOperation } from './define.js';
+import {
+  assertSameTicketSource,
+  assertTicketSourceMatchesBoard,
+  sampleTicketSource,
+  ticketSourceReceipt,
+} from './ticket-source.js';
 import type { Transaction } from './tx.js';
 
 /** A missing portfolio is empty and has no claimed complete inventory. */
@@ -349,71 +356,6 @@ export const programLinksForTicket = defineOperation({
       }
     }
 
-    const matching = program.items.filter((item) => {
-      if (item.ticket_id == null) return false;
-      try {
-        return normalizeTicketId(item.ticket_id, tx.board.config.key) === ticket.id;
-      } catch {
-        return false;
-      }
-    });
-    const byItemId = new Map(program.items.map((item) => [item.id, item]));
-    const bySourceId = new Map(program.sources.map((source) => [source.id, source]));
-    const progress = calculateProgramProgress(program);
-    const items = matching.slice(0, PROGRAM_LINKS_FOR_TICKET_LIMIT).map((item) => {
-      const parent = item.parent_id == null ? undefined : byItemId.get(item.parent_id);
-      const sourceIds = item.source_ids ?? [];
-      const sources = sourceIds.slice(0, 3).flatMap((sourceId) => {
-        const source = bySourceId.get(sourceId);
-        if (source === undefined) return [];
-        return [
-          {
-            id: source.id,
-            title: source.title,
-            owner: source.owner ?? null,
-            revision: source.revision ?? null,
-            observed_at: source.observed_at ?? null,
-            classification: source.classification ?? 'unknown',
-          },
-        ];
-      });
-      const snapshotDiff: Array<'title' | 'status' | 'owner'> = [];
-      if (item.title !== ticket.title) snapshotDiff.push('title');
-      if (item.status !== undefined && item.status !== ticket.status) snapshotDiff.push('status');
-      if (item.owner !== undefined && item.owner !== (ticket.assignee ?? null))
-        snapshotDiff.push('owner');
-      return {
-        item_id: item.id,
-        program: {
-          title: item.title,
-          kind: item.kind,
-          parent:
-            parent === undefined
-              ? null
-              : { item_id: parent.id, title: parent.title, kind: parent.kind },
-          status_recorded: item.status ?? null,
-          health_recorded: item.health ?? null,
-          owner_recorded: item.owner ?? null,
-          child_inventory: item.child_inventory,
-          weight: item.weight ?? null,
-          progress: progress[item.id] ?? {
-            value: null,
-            reason: 'unknown_descendant',
-            child_count: 0,
-            total_weight: null,
-          },
-          schedule: {
-            state: item.schedule_state ?? 'unknown',
-            start_date: item.start_date ?? null,
-            due_date: item.due_date ?? null,
-          },
-          sources,
-          sources_omitted: sourceIds.length - sources.length,
-        },
-        snapshot_diff: snapshotDiff,
-      };
-    });
-
     const [currentBoardVersion, currentPortfolio, currentConfig, secondTargetTags] =
       await Promise.all([
         tx.storage.version(),
@@ -447,20 +389,270 @@ export const programLinksForTicket = defineOperation({
       );
     }
 
-    const totalMatches = matching.length;
-    return {
-      ticket_id: ticket.id,
-      ticket_archived: archived,
+    return prepareProgramTicketLinks(
+      program,
+      tx.board.config.key,
+    )({
+      ticket,
+      archived,
       exists: file !== null,
+      boardVersion: tx.board.version,
+      portfolioFileTag: file?.tag ?? null,
+      observedAt: tx.ts,
+    });
+  },
+});
+
+const programLinksForTicketsInput = z.strictObject({
+  ticket_ids: z
+    .array(idIn)
+    .min(1)
+    .max(200)
+    .describe(
+      'One to 200 selected-board ticket IDs, in result order; normalized duplicates are refused.',
+    ),
+  max_bytes: z
+    .number()
+    .int()
+    .min(PROGRAM_LINKS_FOR_TICKETS_MIN_BYTES)
+    .max(PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT)
+    .optional()
+    .describe(
+      `Maximum serialized batch answer bytes, from ${PROGRAM_LINKS_FOR_TICKETS_MIN_BYTES} through ${PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT}. Default ${PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT}.`,
+    ),
+});
+type ProgramLinksForTicketsEntry = z.infer<typeof programLinksForTicketsSchema>['entries'][number];
+type ProgramLinksForTicketsError = Extract<
+  ProgramLinksForTicketsEntry['answer'],
+  { kind: 'error' }
+>;
+type ProgramLinksTicketCandidate =
+  | {
+      id: string;
+      kind: 'error';
+      answer: ProgramLinksForTicketsError;
+    }
+  | {
+      id: string;
+      kind: 'ticket';
+      ticket: ReturnType<Transaction['anyTicket']>;
+      archived: boolean;
+    };
+
+function perTicketLinkError(error: unknown): ProgramLinksForTicketsError {
+  if (!isClaraError(error)) throw error;
+  return {
+    kind: 'error' as const,
+    error: { code: error.code, message: error.message, hint: error.hint },
+  };
+}
+
+function programLinksTooLargeError(): ProgramLinksForTicketsError {
+  return {
+    kind: 'error' as const,
+    error: {
+      code: 'LIMIT_EXCEEDED',
+      message: 'Program link answers exceeded the bounded batch response size.',
+      hint: 'Request fewer ticket IDs or use the single-ticket Program link read.',
+    },
+  };
+}
+
+/** One-pass, selected-board lookup for static export and other person-only bulk readers. */
+export const programLinksForTickets = defineOperation({
+  name: 'program.links_for_tickets',
+  title: 'Show Program entries linked to tickets',
+  description:
+    'Reads bounded Program links for up to 200 normalized ticket IDs in the selected Clara board. It returns only per-ticket matches, never the full portfolio; duplicate IDs after normalization are refused. Person-only REST/SDK operation. Static export uses it to avoid reparsing the portfolio once per ticket.',
+  input: programLinksForTicketsInput,
+  output: programLinksForTicketsSchema,
+  callers: ['person'],
+  doors: ['rest', 'sdk'],
+  readOnly: true,
+  async run(tx, input) {
+    const ids = input.ticket_ids.map((rawId) => tx.ticketId(rawId));
+    if (new Set(ids).size !== ids.length) {
+      throw fail(
+        'INVALID_INPUT',
+        'The batch contains duplicate ticket IDs after normalization.',
+        'Send each selected-board ticket ID once, in the order you want results returned.',
+      );
+    }
+
+    const firstTicketSource = await sampleTicketSource(tx.storage);
+    assertTicketSourceMatchesBoard(firstTicketSource, tx.board);
+    const sourceTicketTags = new Map(
+      [...firstTicketSource.tickets, ...firstTicketSource.archive].map(({ path, tag }) => [
+        path,
+        tag,
+      ]),
+    );
+
+    const file = await tx.storage.read(PROGRAM_PATH);
+    let program: Program;
+    if (file === null) {
+      program = emptyProgram();
+    } else {
+      if (file.content.length > MAX_PROGRAM_FILE_CHARS) {
+        throw fail(
+          'INVALID_INPUT',
+          'The program file is too large to scan safely for ticket links.',
+          `Keep ${PROGRAM_PATH} within ${MAX_PROGRAM_FILE_CHARS} characters and try again.`,
+        );
+      }
+      try {
+        program = parseProgramText(file.content);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Invalid program file.';
+        throw fail(
+          'INVALID_INPUT',
+          `The program file cannot be read: ${detail}`,
+          `Inspect ${PROGRAM_PATH}; Clara has not replaced it.`,
+        );
+      }
+    }
+
+    const boardTickets: ProgramLinksTicketCandidate[] = ids.map((id) => {
+      const livePath = ticketPath(id);
+      const archivedPath = archivePath(id);
+      try {
+        const ticket = tx.anyTicket(id);
+        const live = tx.board.tickets.has(id);
+        const archived = tx.board.archived.has(id);
+        const malformedCompanion = tx.board.problems.some(
+          (problem) => problem.path === livePath || problem.path === archivedPath,
+        );
+        if (malformedCompanion) {
+          throw fail(
+            'PARSE_ERROR',
+            `The selected board has an unreadable live or archived ticket file for ${id}.`,
+            'Repair the ticket files, reload the board, and read the Program links again.',
+            { ticket: id },
+          );
+        }
+        if (live === archived) {
+          throw fail(
+            'CONFLICT',
+            `The selected board has an ambiguous live/archive record for ${id}.`,
+            'Repair the duplicate ticket files, reload the board, and read the Program links again.',
+          );
+        }
+        const selectedPath = archived ? archivedPath : livePath;
+        if (sourceTicketTags.get(selectedPath) === undefined) {
+          throw fail(
+            'CONFLICT',
+            'The selected ticket path is not present in the verified board manifest.',
+            'Reload the board and read the Program links again.',
+          );
+        }
+        return { id, kind: 'ticket', ticket, archived };
+      } catch (error) {
+        if (!isClaraError(error)) throw error;
+        return {
+          id,
+          kind: 'error',
+          answer: perTicketLinkError(error),
+        };
+      }
+    });
+
+    const snapshotConfigTag = tx.board.tags.get(CONFIG_PATH);
+    if (snapshotConfigTag === undefined) {
+      throw fail(
+        'CONFLICT',
+        'The selected board config could not be verified for this Program-link batch.',
+        'Refresh the board and read the Program links again.',
+      );
+    }
+    const metadata = {
       board_key: tx.board.config.key,
-      board_identity_state: 'unbound' as const,
       board_version: tx.board.version,
+      config_file_tag: snapshotConfigTag,
+      ticket_source_receipt: ticketSourceReceipt(firstTicketSource),
       portfolio_file_tag: file?.tag ?? null,
       observed_at: tx.ts,
-      items,
-      total_matches: totalMatches,
-      returned: items.length,
-      omitted: totalMatches - items.length,
+    };
+    const byteLimit = input.max_bytes ?? PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT;
+    const fixedBytes = new TextEncoder().encode(
+      JSON.stringify({ ...metadata, entries: [] }),
+    ).byteLength;
+    const refusalEntries: ProgramLinksForTicketsEntry[] = boardTickets.map((entry) => ({
+      ticket_id: entry.id,
+      answer: programLinksTooLargeError(),
+    }));
+    const refusalBytes = refusalEntries.map(
+      (entry) => new TextEncoder().encode(JSON.stringify(entry)).byteLength,
+    );
+    const minimumResponseBytes =
+      fixedBytes +
+      refusalBytes.reduce((total, bytes) => total + bytes, 0) +
+      Math.max(0, boardTickets.length - 1);
+    if (minimumResponseBytes > byteLimit) {
+      throw fail(
+        'LIMIT_EXCEEDED',
+        'Selected-board revision metadata and explicit limit answers exceed the batch byte budget.',
+        'Request fewer ticket IDs or use the single-ticket Program link read.',
+      );
+    }
+    const projectTicket = prepareProgramTicketLinks(program, tx.board.config.key);
+    const entries: ProgramLinksForTicketsEntry[] = [];
+    let entriesJsonBytes = 0;
+    for (let index = 0; index < boardTickets.length; index += 1) {
+      const candidate = boardTickets[index];
+      if (candidate === undefined) continue;
+      const entry: ProgramLinksForTicketsEntry =
+        candidate.kind === 'error'
+          ? { ticket_id: candidate.id, answer: candidate.answer }
+          : {
+              ticket_id: candidate.id,
+              answer: {
+                kind: 'value',
+                value: projectTicket({
+                  ticket: candidate.ticket,
+                  archived: candidate.archived,
+                  exists: file !== null,
+                  boardVersion: tx.board.version,
+                  portfolioFileTag: file?.tag ?? null,
+                  observedAt: tx.ts,
+                }),
+              },
+            };
+      const entryBytes = new TextEncoder().encode(JSON.stringify(entry)).byteLength;
+      const remainingRefusals = refusalBytes.slice(index + 1);
+      const totalIfKept =
+        fixedBytes +
+        entriesJsonBytes +
+        entryBytes +
+        remainingRefusals.reduce((total, bytes) => total + bytes, 0) +
+        Math.max(0, boardTickets.length - 1);
+      if (totalIfKept > byteLimit) {
+        entries.push(...refusalEntries.slice(index));
+        break;
+      }
+      entries.push(entry);
+      entriesJsonBytes += entryBytes;
+    }
+
+    const [lastTicketSource, currentPortfolio, currentConfig] = await Promise.all([
+      sampleTicketSource(tx.storage),
+      tx.storage.read(PROGRAM_PATH),
+      tx.storage.read(CONFIG_PATH).catch(() => null),
+    ]);
+    assertSameTicketSource(firstTicketSource, lastTicketSource);
+    if (
+      (currentPortfolio?.tag ?? null) !== (file?.tag ?? null) ||
+      currentConfig?.tag !== snapshotConfigTag
+    ) {
+      throw fail(
+        'CONFLICT',
+        'The Program portfolio or selected board config changed while Program links were read.',
+        'Refresh the board and read the Program links again.',
+      );
+    }
+
+    return {
+      ...metadata,
+      entries,
     };
   },
 });

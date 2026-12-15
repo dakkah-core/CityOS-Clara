@@ -32,8 +32,8 @@ import {
   withCheck,
   withPerson,
 } from './facts.js';
-import { latest, Row, Section, save, usePending } from './parts.js';
 import { ModelProviderSettings } from './model-provider.js';
+import { latest, Row, Section, save, usePending } from './parts.js';
 
 /** Fetched the first time Settings is shown: most visits never touch it. */
 const BrowserAlerts = lazy(() => import('./alerts.js').then((m) => m.BrowserAlerts));

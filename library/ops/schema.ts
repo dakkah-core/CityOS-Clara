@@ -93,6 +93,8 @@ const FIELDS: Record<string, string> = {
 
 /** Where an operation means something narrower than the shared wording. */
 const OVERRIDES: Record<string, string> = {
+  'config.set.expected_version':
+    'The Clara storage version read before this setting change. When supplied, a newer board version refuses the write; it does not fence external file edits.',
   'ticket.create.model':
     'The Claude model to work on it with: haiku, sonnet, opus, fable or a claude- model id. `clara start` uses it.',
   'ticket.update.model':
@@ -146,6 +148,18 @@ const OVERRIDES: Record<string, string> = {
     'The view name: letters, digits, dots, dashes and underscores, starting and ending with a letter or digit.',
   'view.save.query': 'The query the view runs. See docs/QUERY.md.',
   'view.delete.name': 'The view to delete.',
+  'program.preview_import.version':
+    'The portfolio file tag returned by `program.get` or a previous preview. A changed or newly created portfolio is refused.',
+  'program.save.program':
+    'The complete Program portfolio to save. Preserve existing records, source metadata and unknown fields; `version` fences the portfolio file.',
+  'program.save.version':
+    'The portfolio file tag returned by `program.get`. Required when the portfolio exists; omit only when creating a confirmed missing file.',
+  'program.view.save.sort':
+    'Optional Table ordering to save with this Program query. It affects presentation only, not matching.',
+  'program.view.save.expected_tag':
+    'The saved view file tag read from `program.view.list`. A changed or missing file is refused; the Web editor supplies this value.',
+  'program.view.delete.expected_tag':
+    'The saved view file tag read from `program.view.list`. A changed or missing file is refused; omit only when making a fresh CLI deletion.',
   'ticket.update.title': 'A new title.',
   'ticket.update.labels': 'Replace every label with these.',
   'ticket.release.note': 'Why you let it go, for whoever picks it up.',

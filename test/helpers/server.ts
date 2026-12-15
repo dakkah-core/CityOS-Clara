@@ -53,9 +53,9 @@ export function testServer(
     pull?: AppOptions['pull'];
     home?: AppOptions['home'];
     projects?: AppOptions['projects'];
-  assistant?: AppOptions['assistant'];
-  /** `false` builds an unguarded embedding, which must not mount local provider routes. */
-  local?: AppOptions['local'] | false;
+    assistant?: AppOptions['assistant'];
+    /** `false` builds an unguarded embedding, which must not mount local provider routes. */
+    local?: AppOptions['local'] | false;
   } = {},
 ): TestServer {
   const bugs: unknown[] = [];
@@ -64,9 +64,7 @@ export function testServer(
   const app = createApp({
     caller: () => caller,
     live: () => live,
-    ...(options.local === false
-      ? {}
-      : { local: options.local ?? { key: KEY, port: () => PORT } }),
+    ...(options.local === false ? {} : { local: options.local ?? { key: KEY, port: () => PORT } }),
     onBug: (error) => bugs.push(error),
     ...(options.assets === undefined ? {} : { assets: options.assets }),
     ...(options.simulation === undefined ? {} : { simulation: options.simulation }),

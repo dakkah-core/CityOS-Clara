@@ -2,6 +2,9 @@
  * The board on a phone: 390 by 844, touch only. The views are behind a menu, a ticket opens
  * over everything, every control is at least 40 by 40 to a thumb, and axe still passes.
  */
+
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, seriousViolations, test, ticketOnDisk, toasts } from './clara.js';
 
@@ -110,6 +113,7 @@ const VIEWS = [
   'settings',
   'needs',
   'projects',
+  'program',
 ] as const;
 
 test('the views are behind the menu, and a ticket opens and changes by touch', async ({
@@ -170,12 +174,80 @@ test('every control on every view is at least 40 by 40, no field zooms, and axe 
   const panel = page.getByRole('complementary', { name: /PAY-3/ });
   await expect(panel).toBeVisible();
   // Measured where the panel comes to rest, not on its way in.
-  await panel.evaluate((element) =>
-    Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished)),
-  );
+  await panel.evaluate(async (element) => {
+    await Promise.allSettled(
+      element.getAnimations({ subtree: true }).map((animation) => animation.finished),
+    );
+  });
   expect(await smallTargets(page), 'small targets on a ticket').toEqual([]);
   expect(await zoomingFields(page), 'fields a phone zooms in on, on a ticket').toEqual([]);
   expect(await seriousViolations(page), 'a ticket').toEqual([]);
+});
+
+test.use({ viewport: { width: 390, height: 844 } });
+
+test('Program map, table and schedule meet phone touch and axe contracts', async ({
+  page,
+  board,
+}) => {
+  const portfolioPath = join(board.dir, '.clara', 'program', 'portfolio.json');
+  mkdirSync(dirname(portfolioPath), { recursive: true });
+  writeFileSync(
+    portfolioPath,
+    `${JSON.stringify(
+      {
+        version: 1,
+        items: [
+          {
+            id: 'phone-program-item',
+            title: 'Phone review workstream',
+            kind: 'workstream',
+            child_inventory: 'complete',
+            progress: 40,
+            weight: 1,
+            schedule_state: 'scheduled',
+            start_date: '2026-12-01',
+            due_date: '2026-12-10',
+          },
+        ],
+        sources: [],
+        relationships: [],
+      },
+      null,
+      2,
+    )}\n`,
+    'utf8',
+  );
+
+  await board.open(page, 'program');
+  const item = /Phone review workstream/;
+  const map = page.getByRole('region', { name: 'Program map' });
+  await expect(map.getByRole('button', { name: item })).toBeVisible();
+  expect(await smallTargets(page), 'Program map touch targets').toEqual([]);
+  expect(await zoomingFields(page), 'Program map fields').toEqual([]);
+  expect(await seriousViolations(page), 'Program map axe violations').toEqual([]);
+  await map.getByRole('button', { name: item }).tap();
+  await expect(page.getByRole('complementary', { name: 'Work item details' })).toContainText(
+    'Phone review workstream',
+  );
+
+  await page.getByRole('button', { name: 'Table', exact: true }).tap();
+  const table = page.getByRole('region', { name: 'Program table' });
+  await expect(table.getByRole('row').filter({ hasText: 'Phone review workstream' })).toBeVisible();
+  expect(await smallTargets(page), 'Program table touch targets').toEqual([]);
+  expect(await zoomingFields(page), 'Program table fields').toEqual([]);
+  expect(await seriousViolations(page), 'Program table axe violations').toEqual([]);
+
+  await page.getByRole('button', { name: 'Schedule', exact: true }).tap();
+  await expect(page.getByRole('region', { name: 'Program schedule' })).toBeVisible();
+  const timeline = page.getByRole('region', { name: 'Scrollable recorded program timeline' });
+  await expect(timeline).toHaveAttribute('tabindex', '0');
+  await page.getByRole('button', { name: 'Schedule', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await expect(timeline).toBeFocused();
+  expect(await smallTargets(page), 'Program schedule touch targets').toEqual([]);
+  expect(await zoomingFields(page), 'Program schedule fields').toEqual([]);
+  expect(await seriousViolations(page), 'Program schedule axe violations').toEqual([]);
 });
 
 test.describe('a plan', () => {

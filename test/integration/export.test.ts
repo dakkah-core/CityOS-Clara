@@ -78,15 +78,24 @@ describe('clara export --static', () => {
     expect(version).toMatch(/^\d+-[0-9a-f]{8}$/u);
     const kept = page
       .replaceAll(`"clara":"${VERSION}"`, '"clara":"<version>"')
-      .replaceAll(`"version":"${version}"`, '"version":"<board version>"');
+      .replaceAll(`"version":"${version}"`, '"version":"<board version>"')
+      // Program link answers also carry their selected-board version fence. Its digest includes
+      // the fixture's generated event ids, so normalize it just like the top-level version.
+      .replace(/"board_version":"[^"]+"/gu, '"board_version":"<board version>"');
     await expect(kept).toMatchFileSnapshot('../fixtures/export/index.html');
     // The same snapshot laid out, so a change to it reads in review.
-    const snapshot = {
-      ...taken,
+    const snapshot = JSON.parse(
+      JSON.stringify(taken).replace(
+        /"board_version":"[^"]+"/gu,
+        '"board_version":"<board version>"',
+      ),
+    ) as Snapshot;
+    const snapshotWithVersion = {
+      ...snapshot,
       clara: '<version>',
-      board: { ...(taken.board as object), version: '<board version>' },
+      board: { ...(snapshot.board as object), version: '<board version>' },
     };
-    await expect(`${JSON.stringify(snapshot, null, 2)}\n`).toMatchFileSnapshot(
+    await expect(`${JSON.stringify(snapshotWithVersion, null, 2)}\n`).toMatchFileSnapshot(
       '../fixtures/export/snapshot.json',
     );
     expect(page).toContain('<title>Ledger · Clara</title>');

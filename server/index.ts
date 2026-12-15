@@ -9,8 +9,8 @@ import { createAdaptorServer } from '@hono/node-server';
 import type { Session } from '../library/ops/engine.js';
 import { type AppOptions, createApp } from './app.js';
 import type { Assets } from './assets.js';
-import { type LiveBoard, liveBoard } from './live.js';
 import type { ProgramAssistantService } from './assistant/service.js';
+import { type LiveBoard, liveBoard } from './live.js';
 
 export { type AppOptions, type Caller, createApp, type LocalGuard } from './app.js';
 export { findWebBuild, loadAssets } from './assets.js';

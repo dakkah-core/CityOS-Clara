@@ -3,7 +3,14 @@ import { z } from 'zod';
 import { archivePath, ticketPath } from '../format/paths.js';
 import type { Board } from '../model/board.js';
 import { normalizeTicketId, splitTicketId } from '../model/ids.js';
+import type { Ticket } from '../model/types.js';
 import { type Program, programSchema } from './model.js';
+import { calculateProgramProgress } from './progress.js';
+
+export {
+  PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT,
+  PROGRAM_LINKS_FOR_TICKETS_MIN_BYTES,
+} from './limits.js';
 
 export const PROGRAM_PROJECTION_LIMIT = 200;
 export const PROGRAM_LINKS_FOR_TICKET_LIMIT = 20;
@@ -130,6 +137,33 @@ export const programLinksForTicketSchema = z.object({
 
 export type ProgramLinksForTicket = z.infer<typeof programLinksForTicketSchema>;
 
+const programLinksForTicketsEntrySchema = z.object({
+  ticket_id: z.string(),
+  answer: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('value'), value: programLinksForTicketSchema }),
+    z.object({
+      kind: z.literal('error'),
+      error: z.object({
+        code: z.string(),
+        message: z.string(),
+        hint: z.string(),
+      }),
+    }),
+  ]),
+});
+
+export const programLinksForTicketsSchema = z.object({
+  board_key: z.string(),
+  board_version: z.string(),
+  config_file_tag: z.string(),
+  ticket_source_receipt: z.string(),
+  portfolio_file_tag: z.string().nullable(),
+  observed_at: z.string(),
+  entries: z.array(programLinksForTicketsEntrySchema),
+});
+
+export type ProgramLinksForTickets = z.infer<typeof programLinksForTicketsSchema>;
+
 /** Paths whose tags must be read to check links in the bounded projection. */
 export function programProjectionPaths(program: Program, boardKey: string): string[] {
   const paths = new Set<string>();
@@ -144,6 +178,109 @@ export function programProjectionPaths(program: Program, boardKey: string): stri
     }
   }
   return [...paths].sort();
+}
+
+/**
+ * Builds a one-pass, selected-board lookup for ticket links. Program items, source records and
+ * weighted progress are indexed once, then each requested ticket gets the same bounded shape as
+ * `program.links_for_ticket`.
+ */
+export function prepareProgramTicketLinks(program: Program, boardKey: string) {
+  const byItemId = new Map(program.items.map((item) => [item.id, item]));
+  const bySourceId = new Map(program.sources.map((source) => [source.id, source]));
+  const progress = calculateProgramProgress(program);
+  const byTicketId = new Map<string, Program['items']>();
+  for (const item of program.items) {
+    if (item.ticket_id == null) continue;
+    try {
+      const id = normalizeTicketId(item.ticket_id, boardKey);
+      const existing = byTicketId.get(id);
+      if (existing === undefined) byTicketId.set(id, [item]);
+      else existing.push(item);
+    } catch {
+      // Malformed and foreign-board references cannot match a ticket in this selected board.
+    }
+  }
+
+  return (input: {
+    ticket: Ticket;
+    archived: boolean;
+    exists: boolean;
+    boardVersion: string;
+    portfolioFileTag: string | null;
+    observedAt: string;
+  }): ProgramLinksForTicket => {
+    const matching = byTicketId.get(input.ticket.id) ?? [];
+    const items = matching.slice(0, PROGRAM_LINKS_FOR_TICKET_LIMIT).map((item) => {
+      const parent = item.parent_id == null ? undefined : byItemId.get(item.parent_id);
+      const sourceIds = item.source_ids ?? [];
+      const sources = sourceIds.slice(0, 3).flatMap((sourceId) => {
+        const source = bySourceId.get(sourceId);
+        if (source === undefined) return [];
+        return [
+          {
+            id: source.id,
+            title: source.title,
+            owner: source.owner ?? null,
+            revision: source.revision ?? null,
+            observed_at: source.observed_at ?? null,
+            classification: source.classification ?? 'unknown',
+          },
+        ];
+      });
+      const snapshotDiff: Array<'title' | 'status' | 'owner'> = [];
+      if (item.title !== input.ticket.title) snapshotDiff.push('title');
+      if (item.status !== undefined && item.status !== input.ticket.status)
+        snapshotDiff.push('status');
+      if (item.owner !== undefined && item.owner !== (input.ticket.assignee ?? null))
+        snapshotDiff.push('owner');
+      return {
+        item_id: item.id,
+        program: {
+          title: item.title,
+          kind: item.kind,
+          parent:
+            parent === undefined
+              ? null
+              : { item_id: parent.id, title: parent.title, kind: parent.kind },
+          status_recorded: item.status ?? null,
+          health_recorded: item.health ?? null,
+          owner_recorded: item.owner ?? null,
+          child_inventory: item.child_inventory,
+          weight: item.weight ?? null,
+          progress: progress[item.id] ?? {
+            value: null,
+            reason: 'unknown_descendant' as const,
+            child_count: 0,
+            total_weight: null,
+          },
+          schedule: {
+            state: item.schedule_state ?? 'unknown',
+            start_date: item.start_date ?? null,
+            due_date: item.due_date ?? null,
+          },
+          sources,
+          sources_omitted: sourceIds.length - sources.length,
+        },
+        snapshot_diff: snapshotDiff,
+      };
+    });
+    const totalMatches = matching.length;
+    return {
+      ticket_id: input.ticket.id,
+      ticket_archived: input.archived,
+      exists: input.exists,
+      board_key: boardKey,
+      board_identity_state: 'unbound' as const,
+      board_version: input.boardVersion,
+      portfolio_file_tag: input.portfolioFileTag,
+      observed_at: input.observedAt,
+      items,
+      total_matches: totalMatches,
+      returned: items.length,
+      omitted: totalMatches - items.length,
+    };
+  };
 }
 
 /**

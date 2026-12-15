@@ -283,6 +283,7 @@ export {
 export {
   programGet,
   programLinksForTicket,
+  programLinksForTickets,
   programPreviewImport,
   programProject,
   programSave,
@@ -328,6 +329,7 @@ export {
   ticketAssign,
   ticketCreate,
   ticketGet,
+  ticketGetMany,
   ticketLink,
   ticketList,
   ticketNext,
@@ -352,15 +354,25 @@ export {
 } from './ops/workflow.js';
 export {
   PROGRAM_LINKS_FOR_TICKET_LIMIT,
+  PROGRAM_LINKS_FOR_TICKETS_BYTE_LIMIT,
+  PROGRAM_LINKS_FOR_TICKETS_MIN_BYTES,
   PROGRAM_PROJECTION_LIMIT,
   type ProgramLinksForTicket,
+  type ProgramLinksForTickets,
   type ProgramProjection,
   type ProjectedProgramItem,
   programLinksForTicketSchema,
+  programLinksForTicketsSchema,
   programProjectionSchema,
   programTicketLinkSchema,
   projectedProgramItemSchema,
 } from './program/projection.js';
+export type {
+  ProgramSavedView,
+  ProgramTableSort,
+  ProgramTableSortDirection,
+  ProgramTableSortKey,
+} from './program/view.js';
 export {
   PROGRAM_TABLE_SORT_KEYS,
   PROGRAM_VIEW_FILE_LIMIT,
@@ -368,12 +380,6 @@ export {
   parseProgramView,
   programViewSchema,
   serializeProgramView,
-} from './program/view.js';
-export type {
-  ProgramSavedView,
-  ProgramTableSort,
-  ProgramTableSortDirection,
-  ProgramTableSortKey,
 } from './program/view.js';
 // The query language (docs/QUERY.md).
 export * from './query/index.js';

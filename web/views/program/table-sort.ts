@@ -1,14 +1,15 @@
 import type { ProgramItem } from '../../../library/program/model.js';
 import type { ProgramProgress } from '../../../library/program/progress.js';
 import type { ProjectedProgramItem } from '../../../library/program/projection.js';
-import {
-  PROGRAM_TABLE_SORT_KEYS,
-  type ProgramTableSort,
-  type ProgramTableSortKey,
-} from '../../../library/program/view.js';
+import type { ProgramTableSort, ProgramTableSortKey } from '../../../library/program/view.js';
+import { PROGRAM_TABLE_SORT_KEYS } from '../../../library/program/view-fields.js';
 
+export type {
+  ProgramTableSort,
+  ProgramTableSortDirection,
+  ProgramTableSortKey,
+} from '../../../library/program/view.js';
 export { PROGRAM_TABLE_SORT_KEYS };
-export type { ProgramTableSort, ProgramTableSortDirection, ProgramTableSortKey } from '../../../library/program/view.js';
 
 export interface ParsedProgramTableSort {
   sort?: ProgramTableSort;

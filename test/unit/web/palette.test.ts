@@ -149,7 +149,7 @@ describe('paletteChoices', () => {
   });
 
   it('names only sections Settings has', () => {
-    const source = ['settings', 'conductor', 'routines', 'alerts']
+    const source = ['settings', 'model-provider', 'conductor', 'routines', 'alerts']
       .map((name) => readFileSync(`web/views/settings/${name}.tsx`, 'utf8'))
       .join('\n');
     for (const section of SETTINGS_SECTIONS) expect(source).toContain(`id="${section.id}"`);

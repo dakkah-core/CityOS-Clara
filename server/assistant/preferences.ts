@@ -1,8 +1,8 @@
 /** Non-secret, user-machine model preference. Provider credentials never live in this file. */
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { constants, type Stats } from 'node:fs';
+import { type FileHandle, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
 
 const LIMIT = 16_384;
@@ -24,7 +24,12 @@ interface Location {
 
 function inside(parent: string, child: string): boolean {
   const rel = relative(parent, child);
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) && !isAbsolute(rel));
+  return (
+    rel === '' ||
+    (rel !== '..' &&
+      !rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
+      !isAbsolute(rel))
+  );
 }
 
 function tag(text: string): string {
@@ -55,7 +60,7 @@ async function location(home: string, create: boolean): Promise<Location | undef
       }
     }
   }
-  let dirInfo;
+  let dirInfo: Stats;
   try {
     dirInfo = await lstat(directory);
   } catch (error) {
@@ -75,7 +80,7 @@ async function location(home: string, create: boolean): Promise<Location | undef
 }
 
 async function readDocument(path: string): Promise<string | undefined> {
-  let before;
+  let before: Stats;
   try {
     before = await lstat(path);
   } catch (error) {
@@ -88,7 +93,7 @@ async function readDocument(path: string): Promise<string | undefined> {
   if (before.size > LIMIT) throw new Error('Local model preference is too large.');
 
   const noFollow = constants.O_NOFOLLOW ?? 0;
-  let handle;
+  let handle: FileHandle | undefined;
   try {
     handle = await open(path, constants.O_RDONLY | noFollow);
     const opened = await handle.stat();
@@ -119,7 +124,8 @@ async function readDocument(path: string): Promise<string | undefined> {
     }
     return Buffer.concat(chunks, total).toString('utf8');
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('The local model preference')) throw error;
+    if (error instanceof Error && error.message.startsWith('The local model preference'))
+      throw error;
     throw new Error('The local model preference is unavailable.');
   } finally {
     await handle?.close().catch(() => undefined);
@@ -136,6 +142,7 @@ async function readAt(path: string): Promise<AssistantPreference> {
     throw new Error('Local model preference is not valid JSON.');
   }
   const result = preferenceSchema.safeParse(parsed);
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
   if (!result.success || /[\u0000-\u0020\u007f]/u.test(result.data?.model ?? '')) {
     throw new Error('Local model preference has unsupported fields or values.');
   }
@@ -162,25 +169,30 @@ export async function saveAssistantPreference(
   model: string,
   expectedTag: string | null,
 ): Promise<AssistantPreference> {
-  if (
-    model.length < 1 ||
-    model.length > 200 ||
-    /[\u0000-\u0020\u007f]/u.test(model)
-  ) {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
+  if (model.length < 1 || model.length > 200 || /[\u0000-\u0020\u007f]/u.test(model)) {
     throw new Error('Choose one of the available OpenCodex models.');
   }
   const safeLocation = await location(home, true);
-  if (safeLocation === undefined) throw new Error('The local model preference folder is unavailable.');
+  if (safeLocation === undefined)
+    throw new Error('The local model preference folder is unavailable.');
   const current = await readAt(safeLocation.file);
-  if (current.tag !== expectedTag) throw new Error('The local model preference changed; reload Settings.');
+  if (current.tag !== expectedTag)
+    throw new Error('The local model preference changed; reload Settings.');
   const document = `${JSON.stringify({ v: 1, provider: 'opencodex', model }, null, 2)}\n`;
-  if (Buffer.byteLength(document, 'utf8') > LIMIT) throw new Error('Local model preference is too large.');
+  if (Buffer.byteLength(document, 'utf8') > LIMIT)
+    throw new Error('Local model preference is too large.');
   const temp = join(safeLocation.directory, `model-provider.${randomUUID()}.tmp`);
-  if (!inside(safeLocation.root, temp)) throw new Error('The local model preference path is unsafe.');
-  let handle;
+  if (!inside(safeLocation.root, temp))
+    throw new Error('The local model preference path is unsafe.');
+  let handle: FileHandle | undefined;
   try {
     const noFollow = constants.O_NOFOLLOW ?? 0;
-    handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow, 0o600);
+    handle = await open(
+      temp,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | noFollow,
+      0o600,
+    );
     await handle.writeFile(document, 'utf8');
     await handle.close();
     handle = undefined;

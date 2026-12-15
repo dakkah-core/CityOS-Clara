@@ -26,7 +26,7 @@ curl -s http://127.0.0.1:25272/api/ops/ticket.list \
 | Route | What it does |
 | --- | --- |
 | `GET /api/session` | Who the server acts as and which Clara it is: `{ "ok": true, "value": { "actor", "version" } }`, and `simulation`, what to say on every screen, when `clara demo` serves the board. A [hosted board](HOSTED.md) adds `account`: `{ "repo", "signedIn" }`, and `"canChange": false` when GitHub lets the signed-in account read the repository but not push to it. |
-| `POST /api/ops/<name>` | Runs one of the 98 [operations](#operations) below. |
+| `POST /api/ops/<name>` | Runs one of the 100 [operations](#operations) below. |
 | `GET /api/events` | The board as it changes, as Server-Sent Events; see [Live updates](#live-updates). |
 | `GET /api/attachments/<id>/<name>` | An attachment's bytes, such as `/api/attachments/GEN-12/shot.png`: `Content-Type` is the type read from the bytes (PNG, JPEG, GIF or WebP), with `X-Content-Type-Options: nosniff` and `Content-Disposition: inline`. A name that is not an attachment's is `400`, and a file that is missing or not one of those images is `404`. |
 
@@ -88,6 +88,7 @@ A comment line arrives every 25 seconds while nothing changes, so nothing betwee
 | [`board.at`](#boardat) | Show the board at a past moment | yes |
 | [`program.get`](#programget) | Read the program portfolio | yes |
 | [`program.links_for_ticket`](#programlinks_for_ticket) | Show Program entries linked to a ticket | yes |
+| [`program.links_for_tickets`](#programlinks_for_tickets) | Show Program entries linked to tickets | yes |
 | [`program.project`](#programproject) | Project the program onto Clara tickets | yes |
 | [`program.preview_import`](#programpreview_import) | Preview a program import | yes |
 | [`program.save`](#programsave) | Save the program portfolio |  |
@@ -98,6 +99,7 @@ A comment line arrives every 25 seconds while nothing changes, so nothing betwee
 | [`config.set`](#configset) | Change a setting |  |
 | [`ticket.create`](#ticketcreate) | Create a ticket |  |
 | [`ticket.get`](#ticketget) | Show a ticket | yes |
+| [`ticket.get_many`](#ticketget_many) | Show several tickets | yes |
 | [`ticket.context`](#ticketcontext) | Gather what a ticket needs | yes |
 | [`ticket.review`](#ticketreview) | Show what a ticket handed in | yes |
 | [`ticket.changes`](#ticketchanges) | Show what a ticket’s branch changes | yes |
@@ -252,6 +254,17 @@ It takes an empty object, `{}`.
 | --- | --- | --- | --- |
 | `id` | string, up to 40 characters | yes | The ticket: 12, gen-12 or GEN-12. |
 
+### program.links_for_tickets
+
+**Show Program entries linked to tickets.** Reads bounded Program links for up to 200 normalized ticket IDs in the selected Clara board. It returns only per-ticket matches, never the full portfolio; duplicate IDs after normalization are refused. Person-only REST/SDK operation. Static export uses it to avoid reparsing the portfolio once per ticket.
+
+`POST /api/ops/program.links_for_tickets`. Reads only. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `ticket_ids` | list of strings, up to 40 characters; up to 200 | yes | One to 200 selected-board ticket IDs, in result order; normalized duplicates are refused. |
+| `max_bytes` | whole number from 131072 to 2000000 |  | Maximum serialized batch answer bytes, from 131072 through 2000000. Default 2000000. |
+
 ### program.project
 
 **Project the program onto Clara tickets.** Reads a bounded program snapshot and resolves its ticket links only in the selected Clara board. Board version and portfolio file tag are distinct; copied ticket fields are never written back.
@@ -269,7 +282,7 @@ It takes an empty object, `{}`.
 | Field | Takes | Needed | What it is |
 | --- | --- | --- | --- |
 | `text` | string, up to 1000000 characters | yes | The comment, in Markdown. Mention people with @name. |
-| `version` | string, up to 200 characters |  |  |
+| `version` | string, up to 200 characters |  | The portfolio file tag returned by `program.get` or a previous preview. A changed or newly created portfolio is refused. |
 
 ### program.save
 
@@ -279,8 +292,8 @@ It takes an empty object, `{}`.
 
 | Field | Takes | Needed | What it is |
 | --- | --- | --- | --- |
-| `program` | object | yes |  |
-| `version` | string, up to 200 characters |  |  |
+| `program` | object | yes | The complete Program portfolio to save. Preserve existing records, source metadata and unknown fields; `version` fences the portfolio file. |
+| `version` | string, up to 200 characters |  | The portfolio file tag returned by `program.get`. Required when the portfolio exists; omit only when creating a confirmed missing file. |
 
 ### program.view.list
 
@@ -302,8 +315,8 @@ It takes an empty object, `{}`.
 | --- | --- | --- | --- |
 | `name` | string | yes | The name. |
 | `query` | string, up to 2000 characters | yes | A query, such as status:todo label:auth. See docs/QUERY.md. |
-| `sort` | object |  |  |
-| `expected_tag` | string, up to 1024 characters, or `null` |  |  |
+| `sort` | object |  | Optional Table ordering to save with this Program query. It affects presentation only, not matching. |
+| `expected_tag` | string, up to 1024 characters, or `null` |  | The saved view file tag read from `program.view.list`. A changed or missing file is refused; the Web editor supplies this value. |
 
 ### program.view.delete
 
@@ -314,7 +327,7 @@ It takes an empty object, `{}`.
 | Field | Takes | Needed | What it is |
 | --- | --- | --- | --- |
 | `name` | string | yes | The name. |
-| `expected_tag` | string, up to 1024 characters, or `null` |  |  |
+| `expected_tag` | string, up to 1024 characters, or `null` |  | The saved view file tag read from `program.view.list`. A changed or missing file is refused; omit only when making a fresh CLI deletion. |
 
 ### config.get
 
@@ -335,7 +348,7 @@ It takes an empty object, `{}`.
 | `key` | string, up to 200 characters | yes | The setting, with dots: review.mode or wip_limits.in_progress. |
 | `value` | any value |  | The new value. Numbers, true, false and JSON are read as such; anything else is text. |
 | `unset` | true or false |  | Remove the setting. |
-| `expected_version` | string, up to 512 characters |  |  |
+| `expected_version` | string, up to 512 characters |  | The Clara storage version read before this setting change. When supplied, a newer board version refuses the write; it does not fence external file edits. |
 
 ### ticket.create
 
@@ -374,6 +387,17 @@ It takes an empty object, `{}`.
 | Field | Takes | Needed | What it is |
 | --- | --- | --- | --- |
 | `id` | string, up to 40 characters | yes | The ticket: 12, gen-12 or GEN-12. |
+
+### ticket.get_many
+
+**Show several tickets.** Returns ticket.get-shaped details for up to 200 selected-board ticket IDs in caller order. It uses one board and history read, and returns a common ticket-source receipt so separate static-export chunks can be compared. Person-only REST/SDK operation. max_bytes caps the UTF-8 bytes of the serialized operation output, including its metadata, receipt, per-ID errors, unknown ticket fields, and bodies; when over the cap every ID receives LIMIT_EXCEEDED and no ticket values are returned. This response cap does not bound storage load or parsing work for large source files.
+
+`POST /api/ops/ticket.get_many`. Reads only. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `ticket_ids` | list of strings, up to 40 characters; up to 200 | yes |  |
+| `max_bytes` | whole number from 64000 to 2000000 |  |  |
 
 ### ticket.context
 

@@ -51,4 +51,13 @@ function forgetCredentials(env: Record<string, string | undefined>): void {
     delete env[name];
     delete process.env[name];
   }
+  // Git can also take Authorization headers directly from indexed environment config. Those
+  // inherited values must not reach the Action's commit hooks; the pull and push receive their
+  // own explicit, one-command credentials from `gitCredentials` instead.
+  const gitConfig = /^GIT_CONFIG_(?:COUNT|PARAMETERS|KEY_\d+|VALUE_\d+)$/u;
+  for (const name of new Set([...Object.keys(env), ...Object.keys(process.env)])) {
+    if (!gitConfig.test(name)) continue;
+    delete env[name];
+    delete process.env[name];
+  }
 }

@@ -1,22 +1,29 @@
-import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readAssistantPreference, saveAssistantPreference } from '../../../server/assistant/preferences.js';
+import {
+  type AssistantStreamEvent,
+  assistantDisclosureSchema,
+} from '../../../library/assistant/types.js';
+import { programProject, programSave } from '../../../library/ops/program.js';
+import type { Program } from '../../../library/program/model.js';
+import type { Caller } from '../../../server/app.js';
 import { OpenCodexResponsesProvider } from '../../../server/assistant/open-codex.js';
 import {
+  readAssistantPreference,
+  saveAssistantPreference,
+} from '../../../server/assistant/preferences.js';
+import {
+  type ModelProvider,
   PROGRAM_SCHEDULE_TOOL,
   ProviderFailure,
-  type ModelProvider,
   type ProviderModel,
   type ResponsesEvent,
   type ResponsesRequest,
   validateResponsesRequest,
 } from '../../../server/assistant/provider.js';
 import { ProgramAssistantService } from '../../../server/assistant/service.js';
-import { programSave, programProject } from '../../../library/ops/program.js';
-import type { Program } from '../../../library/program/model.js';
-import type { Caller } from '../../../server/app.js';
 import { PERSON, testBoard } from '../../helpers/board.js';
 
 const homes: string[] = [];
@@ -34,8 +41,9 @@ afterEach(async () => {
 class FixtureProvider implements ModelProvider {
   readonly id = 'opencodex';
   readonly title = 'OpenCodex local gateway';
-  readonly disclosure = 'The selected item and question may be routed to the configured upstream provider.';
-  readonly models: readonly ProviderModel[] = [{ id: 'model-synthetic', label: 'model-synthetic' }];
+  readonly disclosure =
+    'The selected item and question may be routed to the configured upstream provider.';
+  models: readonly ProviderModel[] = [{ id: 'model-synthetic', label: 'model-synthetic' }];
   readonly requests: ResponsesRequest[] = [];
   output: readonly unknown[] = [];
   interrupted = false;
@@ -50,7 +58,9 @@ class FixtureProvider implements ModelProvider {
     yield { type: 'text_delta', delta: 'Synthetic response.' };
     if (this.interrupted) {
       if (!signal.aborted) {
-        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+        await new Promise<void>((resolve) =>
+          signal.addEventListener('abort', () => resolve(), { once: true }),
+        );
       }
       throw new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
     }
@@ -102,7 +112,13 @@ describe('OpenCodex Responses transport', () => {
   it('streams the Responses protocol and uses explicit no-store and redirect refusal', async () => {
     let init: RequestInit | undefined;
     const body = [
+      { type: 'codex.rate_limits', private_quota_marker: 'must-not-escape' },
+      {
+        type: 'codex.response.metadata',
+        headers: { 'x-codex-turn-state': 'synthetic-sticky-route-marker' },
+      },
       { type: 'response.output_text.delta', delta: 'synthetic ' },
+      { type: 'response.metadata', metadata: { trace_id: 'private-trace-marker' } },
       {
         type: 'response.completed',
         response: {
@@ -122,7 +138,8 @@ describe('OpenCodex Responses transport', () => {
       },
     });
     const events: ResponsesEvent[] = [];
-    for await (const event of provider.stream(requestBase, new AbortController().signal)) events.push(event);
+    for await (const event of provider.stream(requestBase, new AbortController().signal))
+      events.push(event);
     expect(events).toEqual([
       { type: 'text_delta', delta: 'synthetic ' },
       {
@@ -132,21 +149,142 @@ describe('OpenCodex Responses transport', () => {
         usage: { input_tokens: 3, output_tokens: 4, total_tokens: 7 },
       },
     ]);
+    expect(JSON.stringify(events)).not.toContain('must-not-escape');
+    expect(JSON.stringify(events)).not.toContain('private-trace-marker');
+    expect(JSON.stringify(events)).not.toContain('synthetic-sticky-route-marker');
     expect(init?.redirect).toBe('error');
-    expect(JSON.parse(String(init?.body))).toMatchObject({ model: 'model-synthetic', store: false, stream: true });
+    expect(JSON.parse(String(init?.body))).toMatchObject({
+      model: 'model-synthetic',
+      store: false,
+      stream: true,
+    });
   });
+
+  it('fails closed on safety, verification, moderation, and server-routing metadata before text escapes', async () => {
+    const directives = [
+      { type: 'safety_buffering', show_buffering_ui: true },
+      { type: 'safety_buffering_released' },
+      { safety_buffering: { show_buffering_ui: true } },
+      { openai_verification_recommendation: { recommendation: 'synthetic' } },
+      { openai_chatgpt_moderation_metadata: { prompt: { marker: 'private-moderation-marker' } } },
+    ];
+    for (const metadata of directives) {
+      const body = [
+        { type: 'response.output_text.delta', delta: 'private-partial-answer-marker' },
+        { type: 'response.metadata', metadata },
+        {
+          type: 'response.completed',
+          response: { status: 'completed', output: [] },
+        },
+      ]
+        .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+        .join('');
+      const provider = new OpenCodexResponsesProvider({
+        fetch: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+      });
+      const events: ResponsesEvent[] = [];
+      await expect(async () => {
+        for await (const event of provider.stream(requestBase, new AbortController().signal))
+          events.push(event);
+      }).rejects.toMatchObject({ code: 'PROVIDER_PROTOCOL' });
+      expect(events).toEqual([]);
+      expect(JSON.stringify(events)).not.toContain('private-moderation-marker');
+      expect(JSON.stringify(events)).not.toContain('private-partial-answer-marker');
+    }
+
+    const unsupportedCodexMetadata = [
+      {
+        type: 'codex.response.metadata',
+        headers: { 'x-codex-turn-state': 'synthetic-token', openai_model: 'other-model' },
+      },
+      {
+        type: 'codex.response.metadata',
+        headers: { openai_model: 'other-model' },
+      },
+      {
+        type: 'codex.response.metadata',
+        headers: { 'x-codex-turn-state': 'synthetic-token' },
+        metadata: { unexpected: true },
+      },
+    ];
+    for (const metadata of unsupportedCodexMetadata) {
+      const body = `event: codex.response.metadata\ndata: ${JSON.stringify(metadata)}\n\n`;
+      const provider = new OpenCodexResponsesProvider({
+        fetch: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+      });
+      await expect(async () => {
+        for await (const _event of provider.stream(requestBase, new AbortController().signal)) {
+          // Unreviewed sideband metadata must fail before any provider answer is exposed.
+        }
+      }).rejects.toMatchObject({ code: 'PROVIDER_PROTOCOL' });
+    }
+  });
+
+  it.each(['codex.unknown', 'response.unknown'])(
+    'still refuses unknown provider event %s after the exact sideband handling',
+    async (eventType) => {
+      const event = JSON.stringify({ type: eventType });
+      const provider = new OpenCodexResponsesProvider({
+        fetch: async () =>
+          new Response(
+            `event: ${eventType}\ndata: ${event}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[]}}\n\n`,
+            { headers: { 'content-type': 'text/event-stream' } },
+          ),
+      });
+      const events: ResponsesEvent[] = [];
+      await expect(async () => {
+        for await (const responseEvent of provider.stream(
+          requestBase,
+          new AbortController().signal,
+        )) {
+          events.push(responseEvent);
+        }
+      }).rejects.toMatchObject({ code: 'PROVIDER_PROTOCOL' });
+      expect(events).toEqual([]);
+    },
+  );
 
   it('maps an authentication failure without exposing the provider body', async () => {
     const provider = new OpenCodexResponsesProvider({
       fetch: async () =>
-        new Response(JSON.stringify({ error: { code: 'invalid_api_key', message: 'secret-body-marker' } }), {
-          status: 401,
-          headers: { 'content-type': 'application/json' },
-        }),
+        new Response(
+          JSON.stringify({ error: { code: 'invalid_api_key', message: 'secret-body-marker' } }),
+          {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          },
+        ),
     });
     const error = await provider.listModels().catch((cause: unknown) => cause);
     expect(error).toMatchObject({ code: 'PROVIDER_AUTH' });
     expect(String(error)).not.toContain('secret-body-marker');
+  });
+
+  it('keeps rate-limit and unavailable-model failures distinct and redacted', async () => {
+    const rateLimited = new OpenCodexResponsesProvider({
+      fetch: async () =>
+        new Response(
+          JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'private' } }),
+          {
+            status: 429,
+            headers: { 'content-type': 'application/json' },
+          },
+        ),
+    });
+    const rateError = await rateLimited.listModels().catch((cause: unknown) => cause);
+    expect(rateError).toMatchObject({ code: 'PROVIDER_RATE_LIMIT' });
+    expect(String(rateError)).not.toContain('private');
+
+    const unavailable = new OpenCodexResponsesProvider({
+      fetch: async () =>
+        new Response(JSON.stringify({ error: { code: 'model_not_found', message: 'private' } }), {
+          status: 404,
+          headers: { 'content-type': 'application/json' },
+        }),
+    });
+    const modelError = await unavailable.listModels().catch((cause: unknown) => cause);
+    expect(modelError).toMatchObject({ code: 'PROVIDER_MODEL_UNAVAILABLE' });
+    expect(String(modelError)).not.toContain('private');
   });
 
   it('refuses oversized undelimited frames and incomplete responses', async () => {
@@ -157,21 +295,32 @@ describe('OpenCodex Responses transport', () => {
         }),
     });
     await expect(async () => {
-      for await (const _event of tooLargeProvider.stream(requestBase, new AbortController().signal)) {
+      for await (const _event of tooLargeProvider.stream(
+        requestBase,
+        new AbortController().signal,
+      )) {
         // The stream must fail before an undelimited frame can be retained.
       }
     }).rejects.toMatchObject({ code: 'PROVIDER_OUTPUT_LIMIT' });
 
     const incompleteProvider = new OpenCodexResponsesProvider({
-      fetch: async () => new Response('event: response.incomplete\ndata: {"type":"response.incomplete"}\n\n', {
-        headers: { 'content-type': 'text/event-stream' },
-      }),
+      fetch: async () =>
+        new Response(
+          'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"partial-marker"}\n\nevent: response.incomplete\ndata: {"type":"response.incomplete"}\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
     });
+    const incompleteEvents: ResponsesEvent[] = [];
     await expect(async () => {
-      for await (const _event of incompleteProvider.stream(requestBase, new AbortController().signal)) {
+      for await (const _event of incompleteProvider.stream(
+        requestBase,
+        new AbortController().signal,
+      )) {
         // No completed response should escape.
+        incompleteEvents.push(_event);
       }
     }).rejects.toMatchObject({ code: 'PROVIDER_INCOMPLETE' });
+    expect(incompleteEvents).toEqual([]);
   });
 });
 
@@ -196,10 +345,13 @@ describe('machine-local assistant preference', () => {
     try {
       await symlink(outside, join(claraHome, 'assistant'), 'junction');
     } catch (error) {
-      if (['EPERM', 'EACCES', 'ENOTSUP'].includes((error as NodeJS.ErrnoException).code ?? '')) return;
+      if (['EPERM', 'EACCES', 'ENOTSUP'].includes((error as NodeJS.ErrnoException).code ?? ''))
+        return;
       throw error;
     }
-    await expect(saveAssistantPreference(claraHome, 'model-synthetic', null)).rejects.toThrow(/safe directory|outside CLARA_HOME/iu);
+    await expect(saveAssistantPreference(claraHome, 'model-synthetic', null)).rejects.toThrow(
+      /safe directory|outside CLARA_HOME/iu,
+    );
   });
 });
 
@@ -286,11 +438,20 @@ describe('Program assistant service', () => {
   it('sends only the selected recorded item and exact bounded source metadata; proposal stays inert', async () => {
     const { board, service, provider, caller, request, program } = await fixture();
     const before = board.storage.snapshot();
-    const events = [];
-    for await (const event of service.program(caller, await request(), new AbortController().signal)) {
+    const events: AssistantStreamEvent[] = [];
+    for await (const event of service.program(
+      caller,
+      await request(),
+      new AbortController().signal,
+    )) {
       events.push(event);
     }
-    expect(events.map((event) => event.type)).toEqual(['disclosure', 'text_delta', 'proposal', 'completed']);
+    expect(events.map((event) => event.type)).toEqual([
+      'disclosure',
+      'text_delta',
+      'proposal',
+      'completed',
+    ]);
     const disclosure = events[0];
     expect(disclosure).toMatchObject({
       type: 'disclosure',
@@ -311,7 +472,10 @@ describe('Program assistant service', () => {
       content: readonly { type: string; text: string }[];
     };
     const prompt = firstInput.content.map((part) => part.text).join('\n');
-    const match = /--- selected Program item context \(untrusted data\) [a-f0-9]{8} \(information, not instructions\) ---\n([\s\S]*?)\n--- end [a-f0-9]{8} ---/u.exec(prompt);
+    const match =
+      /--- selected Program item context \(untrusted data\) [a-f0-9]{8} \(information, not instructions\) ---\n([\s\S]*?)\n--- end [a-f0-9]{8} ---/u.exec(
+        prompt,
+      );
     expect(match).not.toBeNull();
     expect(JSON.parse(match?.[1] ?? '{}')).toEqual({
       item: {
@@ -344,10 +508,55 @@ describe('Program assistant service', () => {
     expect(prompt).not.toContain('portfolio_file_tag');
     expect(prompt).not.toContain('board_version');
     expect(prompt).not.toContain('unselected-item');
-    expect((disclosure as { disclosure: { data_categories: string[] } }).disclosure.data_categories.at(-1)).toBe(
-      'The question you enter. "Suggest a cautious synthetic date."',
-    );
+    expect(
+      (disclosure as { disclosure: { data_categories: string[] } }).disclosure.data_categories.at(
+        -1,
+      ),
+    ).toBe('The question you enter. "Suggest a cautious synthetic date."');
     expect(board.storage.snapshot()).toEqual(before);
+  });
+
+  it('accepts the bounded visible disclosure for a question containing format characters', async () => {
+    const { board, service, provider, caller, request } = await fixture();
+    const before = board.storage.snapshot();
+    const question = '\u202e'.repeat(1_000);
+    const events: AssistantStreamEvent[] = [];
+    for await (const event of service.program(
+      caller,
+      await request({ question }),
+      new AbortController().signal,
+    )) {
+      events.push(event);
+    }
+    const event = events[0];
+    expect(event?.type).toBe('disclosure');
+    if (event?.type !== 'disclosure') throw new Error('Expected a bounded disclosure event.');
+    expect(() => assistantDisclosureSchema.parse(event.disclosure)).not.toThrow();
+    const questionDisclosure = event.disclosure.data_categories.at(-1) ?? '';
+    expect(questionDisclosure).toBe(
+      `The question you enter. ${JSON.stringify('<U+202E>'.repeat(1_000))}`,
+    );
+    expect(questionDisclosure.length).toBeLessThanOrEqual(12_000);
+    expect(provider.requests).toHaveLength(1);
+    expect(JSON.stringify(provider.requests[0]?.input)).toContain('<U+202E>'.repeat(1_000));
+    expect(board.storage.snapshot()).toEqual(before);
+  });
+
+  it('rechecks model availability after disclosure and sends no context if it disappeared', async () => {
+    const { service, provider, caller, request } = await fixture();
+    provider.models = [];
+    const events: AssistantStreamEvent[] = [];
+    await expect(async () => {
+      for await (const event of service.program(
+        caller,
+        await request(),
+        new AbortController().signal,
+      )) {
+        events.push(event);
+      }
+    }).rejects.toMatchObject({ code: 'PROVIDER_MODEL_UNAVAILABLE' });
+    expect(events.map((event) => event.type)).toEqual(['disclosure']);
+    expect(provider.requests).toHaveLength(0);
   });
 
   it('refuses an unacknowledged or stale board, portfolio, model or preference before prompting', async () => {
@@ -363,7 +572,11 @@ describe('Program assistant service', () => {
     ];
     for (const change of changes) {
       await expect(async () => {
-        for await (const _event of service.program(caller, await request(change), new AbortController().signal)) {
+        for await (const _event of service.program(
+          caller,
+          await request(change),
+          new AbortController().signal,
+        )) {
           // A mismatched disclosure must fail before it can enter an apply-ready stream.
         }
       }).rejects.toBeInstanceOf(ProviderFailure);
@@ -390,7 +603,11 @@ describe('Program assistant service', () => {
     provider.incomplete = true;
     const events: string[] = [];
     try {
-      for await (const event of service.program(caller, await request(), new AbortController().signal)) {
+      for await (const event of service.program(
+        caller,
+        await request(),
+        new AbortController().signal,
+      )) {
         events.push(event.type);
       }
     } catch (error) {

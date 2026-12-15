@@ -54,6 +54,11 @@ export interface LogFileEntry {
 
 export type LogCache = Map<string, LogFileEntry>;
 
+/** The exact file tags used to assemble one history read; `null` means a listed file vanished. */
+export interface LogReadTrace {
+  usedTags: Map<string, string | null>;
+}
+
 function readLogFile(path: string, content: string, tag: string): LogFileEntry {
   const parsed = parseLog(content);
   return {
@@ -71,15 +76,30 @@ function readLogFile(path: string, content: string, tag: string): LogFileEntry {
  * Reads the whole log. Files are read side by side; a file whose tag has not changed since
  * the last read comes from the cache, so only the current month is usually read again.
  */
-export async function loadLog(storage: Storage, cache?: LogCache): Promise<LoadedLog> {
+export async function loadLog(
+  storage: Storage,
+  cache?: LogCache,
+  trace?: LogReadTrace,
+): Promise<LoadedLog> {
   const entries = (await storage.list(ACTIVITY_DIR)).filter((entry) => isLogPath(entry.path));
+  if (trace !== undefined) {
+    trace.usedTags.clear();
+    for (const entry of entries) trace.usedTags.set(entry.path, null);
+  }
   const files = await Promise.all(
     entries.map(async (entry) => {
       const known = cache?.get(entry.path);
-      if (known && known.tag === entry.tag) return known;
+      if (known && known.tag === entry.tag) {
+        trace?.usedTags.set(entry.path, known.tag);
+        return known;
+      }
       const file = await storage.read(entry.path);
       // Deleted between the listing and the read: the next load will see that.
-      if (file === null) return undefined;
+      if (file === null) {
+        trace?.usedTags.set(entry.path, null);
+        return undefined;
+      }
+      trace?.usedTags.set(entry.path, file.tag);
       const loaded = readLogFile(entry.path, file.content, file.tag);
       cache?.set(entry.path, loaded);
       return loaded;

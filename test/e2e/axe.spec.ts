@@ -25,6 +25,7 @@ const VIEWS = [
   ['insights', 'Insights'],
   ['settings', 'Settings'],
   ['projects', 'All projects'],
+  ['program', 'Program'],
   ['needs', /needs you/i],
   ['review?ticket=PAY-8', 'Review'],
   ['agents', 'Agents'],

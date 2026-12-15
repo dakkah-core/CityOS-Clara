@@ -91,7 +91,9 @@ test('one Program search finds later items in every view and labels unknown tick
 
   await page.getByRole('button', { name: 'Schedule', exact: true }).click();
   await expect(
-    page.getByRole('button', { name: /Rare marker after the map prefix, schedule scheduled/ }),
+    page.getByRole('button', {
+      name: /Rare marker after t…; full title Rare marker after the map prefix; schedule scheduled/,
+    }),
   ).toBeVisible();
 
   await page.getByRole('button', { name: 'Map', exact: true }).click();

@@ -3,11 +3,13 @@
  * operation at `POST <base>api/ops/<name>`, and the board's changes from `GET <base>api/events`
  * (docs/REST.md). The key goes in its own header on every request, never in a URL.
  */
+
 import { KEY_HEADER } from './key.js';
 import { sseParser } from './sse.js';
-import { assistantStatusSchema, assistantStreamEventSchema } from '../../library/assistant/types.js';
 import {
   type Answer,
+  type AssistantStatus,
+  type AssistantStreamEvent,
   type BoardProblem,
   type BoardValue,
   CallError,
@@ -18,8 +20,6 @@ import {
   type Patch,
   type ProjectCard,
   type Session,
-  type AssistantStatus,
-  type AssistantStreamEvent,
 } from './types.js';
 
 export interface HttpOptions {
@@ -36,7 +36,13 @@ export interface HttpOptions {
 const BACKOFF = [250, 1000, 2000, 5000, 10000] as const;
 const ASSISTANT_STREAM_LIMIT = 600_000;
 const ASSISTANT_FRAME_LIMIT = 64_000;
-const ASSISTANT_EVENT_NAMES = new Set(['disclosure', 'text_delta', 'proposal', 'completed', 'error']);
+const ASSISTANT_EVENT_NAMES = new Set([
+  'disclosure',
+  'text_delta',
+  'proposal',
+  'completed',
+  'error',
+]);
 
 const OFFLINE = () =>
   new CallError(
@@ -100,10 +106,19 @@ export function httpClient(options: HttpOptions): ClaraClient {
     itemId: string,
     signal: AbortSignal,
   ): AsyncGenerator<AssistantStreamEvent> {
+    const { parseAssistantStreamEvent } = await import('./assistant-wire.js');
     const body = response.body;
-    if (body === null || !(response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) {
+    if (
+      body === null ||
+      !(response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')
+    ) {
       await body?.cancel().catch(() => undefined);
-      throw new CallError('ASSISTANT_PROTOCOL', 'Clara did not start the assistant stream.', 'Try again.', response.status);
+      throw new CallError(
+        'ASSISTANT_PROTOCOL',
+        'Clara did not start the assistant stream.',
+        'Try again.',
+        response.status,
+      );
     }
     const reader = body.getReader();
     const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -117,47 +132,97 @@ export function httpClient(options: HttpOptions): ClaraClient {
 
     const parseFrame = (frame: string): AssistantStreamEvent | undefined => {
       const lines = frame.split(/\r\n|\n|\r/u);
-      const name = lines.find((line) => line.startsWith('event:'))?.slice(6).trim();
+      const name = lines
+        .find((line) => line.startsWith('event:'))
+        ?.slice(6)
+        .trim();
       if (name === undefined || name === '') return undefined;
       if (!ASSISTANT_EVENT_NAMES.has(name)) {
-        throw new CallError('ASSISTANT_PROTOCOL', 'Clara sent an unsupported assistant event.', 'Reload and try again.', response.status);
+        throw new CallError(
+          'ASSISTANT_PROTOCOL',
+          'Clara sent an unsupported assistant event.',
+          'Reload and try again.',
+          response.status,
+        );
       }
-      const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).replace(/^ /u, '')).join('\n');
+      const data = lines
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => line.slice(5).replace(/^ /u, ''))
+        .join('\n');
       let raw: unknown;
       try {
         raw = JSON.parse(data);
       } catch {
-        throw new CallError('ASSISTANT_PROTOCOL', 'Clara sent a malformed assistant event.', 'Reload and try again.', response.status);
+        throw new CallError(
+          'ASSISTANT_PROTOCOL',
+          'Clara sent a malformed assistant event.',
+          'Reload and try again.',
+          response.status,
+        );
       }
-      const parsed = assistantStreamEventSchema.safeParse(raw);
-      if (!parsed.success || parsed.data.type !== name) {
-        throw new CallError('ASSISTANT_PROTOCOL', 'Clara sent an invalid assistant event.', 'Reload and try again.', response.status);
+      const event = parseAssistantStreamEvent(raw);
+      if (event === undefined || event.type !== name) {
+        throw new CallError(
+          'ASSISTANT_PROTOCOL',
+          'Clara sent an invalid assistant event.',
+          'Reload and try again.',
+          response.status,
+        );
       }
-      const event = parsed.data;
       if (completedSeen) {
-        throw new CallError('ASSISTANT_PROTOCOL', 'Clara sent data after assistant completion.', 'Reload and try again.', response.status);
+        throw new CallError(
+          'ASSISTANT_PROTOCOL',
+          'Clara sent data after assistant completion.',
+          'Reload and try again.',
+          response.status,
+        );
       }
       if (event.type === 'disclosure') {
         if (disclosureSeen || event.disclosure.item_id !== itemId) {
-          throw new CallError('ASSISTANT_SCOPE', 'The assistant context did not match the selected Program item.', 'Refresh the Program view before asking again.', response.status);
+          throw new CallError(
+            'ASSISTANT_SCOPE',
+            'The assistant context did not match the selected Program item.',
+            'Refresh the Program view before asking again.',
+            response.status,
+          );
         }
         disclosureSeen = true;
       } else if (event.type !== 'error' && !disclosureSeen) {
-        throw new CallError('ASSISTANT_PROTOCOL', 'The assistant stream omitted its context disclosure.', 'Reload and try again.', response.status);
+        throw new CallError(
+          'ASSISTANT_PROTOCOL',
+          'The assistant stream omitted its context disclosure.',
+          'Reload and try again.',
+          response.status,
+        );
       }
       if (event.type === 'text_delta') {
         textCharacters += event.delta.length;
         if (textCharacters > 24_000) {
-          throw new CallError('ASSISTANT_OUTPUT_LIMIT', 'The assistant reply exceeded the display limit.', 'Ask a shorter question.', response.status);
+          throw new CallError(
+            'ASSISTANT_OUTPUT_LIMIT',
+            'The assistant reply exceeded the display limit.',
+            'Ask a shorter question.',
+            response.status,
+          );
         }
       } else if (event.type === 'proposal') {
         if (proposalSeen || event.proposal.item_id !== itemId) {
-          throw new CallError('ASSISTANT_SCOPE', 'The proposal does not match the selected Program item.', 'Refresh and ask again.', response.status);
+          throw new CallError(
+            'ASSISTANT_SCOPE',
+            'The proposal does not match the selected Program item.',
+            'Refresh and ask again.',
+            response.status,
+          );
         }
         proposalSeen = true;
       } else if (event.type === 'completed') {
         if (!disclosureSeen) {
-          throw new CallError('ASSISTANT_PROTOCOL', 'The assistant stream omitted its context disclosure.', 'Reload and try again.', response.status);
+          throw new CallError(
+            'ASSISTANT_PROTOCOL',
+            'The assistant stream omitted its context disclosure.',
+            'Reload and try again.',
+            response.status,
+          );
         }
         completedSeen = true;
       }
@@ -167,13 +232,23 @@ export function httpClient(options: HttpOptions): ClaraClient {
     try {
       for (;;) {
         if (signal.aborted) {
-          throw new CallError('ASSISTANT_CANCELLED', 'The assistant request was cancelled.', 'You can ask again.', 0);
+          throw new CallError(
+            'ASSISTANT_CANCELLED',
+            'The assistant request was cancelled.',
+            'You can ask again.',
+            0,
+          );
         }
         const { done, value } = await reader.read();
         if (done) break;
         totalBytes += value.byteLength;
         if (totalBytes > ASSISTANT_STREAM_LIMIT) {
-          throw new CallError('ASSISTANT_OUTPUT_LIMIT', 'The assistant stream exceeded the display limit.', 'Ask a shorter question.', response.status);
+          throw new CallError(
+            'ASSISTANT_OUTPUT_LIMIT',
+            'The assistant stream exceeded the display limit.',
+            'Ask a shorter question.',
+            response.status,
+          );
         }
         buffer += decoder.decode(value, { stream: true });
         for (;;) {
@@ -182,7 +257,12 @@ export function httpClient(options: HttpOptions): ClaraClient {
           const frame = buffer.slice(0, match.index);
           buffer = buffer.slice(match.index + match[0].length);
           if (encoder.encode(frame).byteLength > ASSISTANT_FRAME_LIMIT) {
-            throw new CallError('ASSISTANT_OUTPUT_LIMIT', 'An assistant event exceeded the display limit.', 'Ask a shorter question.', response.status);
+            throw new CallError(
+              'ASSISTANT_OUTPUT_LIMIT',
+              'An assistant event exceeded the display limit.',
+              'Ask a shorter question.',
+              response.status,
+            );
           }
           const event = parseFrame(frame);
           if (event !== undefined) {
@@ -194,7 +274,12 @@ export function httpClient(options: HttpOptions): ClaraClient {
           }
         }
         if (encoder.encode(buffer).byteLength > ASSISTANT_FRAME_LIMIT) {
-          throw new CallError('ASSISTANT_OUTPUT_LIMIT', 'An assistant event exceeded the display limit.', 'Ask a shorter question.', response.status);
+          throw new CallError(
+            'ASSISTANT_OUTPUT_LIMIT',
+            'An assistant event exceeded the display limit.',
+            'Ask a shorter question.',
+            response.status,
+          );
         }
       }
       buffer += decoder.decode();
@@ -209,7 +294,12 @@ export function httpClient(options: HttpOptions): ClaraClient {
         }
       }
       if (!completedSeen) {
-        throw new CallError('ASSISTANT_INCOMPLETE', 'The assistant stream ended before completion.', 'No proposal was saved. Ask again when the provider is available.', response.status);
+        throw new CallError(
+          'ASSISTANT_INCOMPLETE',
+          'The assistant stream ended before completion.',
+          'No proposal was saved. Ask again when the provider is available.',
+          response.status,
+        );
       }
     } finally {
       await reader.cancel().catch(() => undefined);
@@ -276,26 +366,43 @@ export function httpClient(options: HttpOptions): ClaraClient {
     },
 
     async assistantStatus(signal?: AbortSignal): Promise<AssistantStatus> {
+      const { parseAssistantStatus } = await import('./assistant-wire.js');
       const body = await request('api/assistant/status', {
         headers: headers(),
         cache: 'no-store',
         signal,
       });
-      const parsed = assistantStatusSchema.safeParse(body.value);
-      if (!parsed.success) throw new CallError('ASSISTANT_PROTOCOL', 'Clara returned an invalid assistant status.', 'Reload and try again.', 502);
-      return parsed.data;
+      const parsed = parseAssistantStatus(body.value);
+      if (parsed === undefined)
+        throw new CallError(
+          'ASSISTANT_PROTOCOL',
+          'Clara returned an invalid assistant status.',
+          'Reload and try again.',
+          502,
+        );
+      return parsed;
     },
 
-    async saveAssistantPreference(model: string, expectedTag: string | null): Promise<AssistantStatus> {
+    async saveAssistantPreference(
+      model: string,
+      expectedTag: string | null,
+    ): Promise<AssistantStatus> {
+      const { parseAssistantStatus } = await import('./assistant-wire.js');
       const body = await request('api/assistant/preference', {
         method: 'POST',
         headers: headers({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ model, expected_tag: expectedTag }),
         cache: 'no-store',
       });
-      const parsed = assistantStatusSchema.safeParse(body.value);
-      if (!parsed.success) throw new CallError('ASSISTANT_PROTOCOL', 'Clara returned an invalid assistant status.', 'Reload and try again.', 502);
-      return parsed.data;
+      const parsed = parseAssistantStatus(body.value);
+      if (parsed === undefined)
+        throw new CallError(
+          'ASSISTANT_PROTOCOL',
+          'Clara returned an invalid assistant status.',
+          'Reload and try again.',
+          502,
+        );
+      return parsed;
     },
 
     async *assistantProgram(
@@ -321,7 +428,13 @@ export function httpClient(options: HttpOptions): ClaraClient {
           signal,
         });
       } catch {
-        if (signal.aborted) throw new CallError('ASSISTANT_CANCELLED', 'The assistant request was cancelled.', 'You can ask again.', 0);
+        if (signal.aborted)
+          throw new CallError(
+            'ASSISTANT_CANCELLED',
+            'The assistant request was cancelled.',
+            'You can ask again.',
+            0,
+          );
         throw OFFLINE();
       }
       if (!response.ok) {

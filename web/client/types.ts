@@ -251,16 +251,16 @@ export interface ClaraClient {
   assistantStatus?(signal?: AbortSignal): Promise<AssistantStatus>;
   saveAssistantPreference?(model: string, expectedTag: string | null): Promise<AssistantStatus>;
   assistantProgram?(
-      input: {
-        item_id: string;
-        question: string;
-        expected_board_key: string;
-        expected_board_version: string;
-        expected_portfolio_file_tag: string | null;
-        expected_model: string;
-        expected_preference_tag: string | null;
-        acknowledged: true;
-      },
+    input: {
+      item_id: string;
+      question: string;
+      expected_board_key: string;
+      expected_board_version: string;
+      expected_portfolio_file_tag: string | null;
+      expected_model: string;
+      expected_preference_tag: string | null;
+      acknowledged: true;
+    },
     signal: AbortSignal,
   ): AsyncGenerator<AssistantStreamEvent>;
 }
