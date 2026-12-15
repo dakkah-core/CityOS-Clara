@@ -12,6 +12,7 @@ import { UNTRIED } from '../library/conductor/adapter.js';
 import { builtInAdapters } from '../library/conductor/adapters/index.js';
 import { type PlanJob, PURPOSE_COMMANDS } from '../library/conductor/plan-jobs.js';
 import { type PlanNotice, type PlanRunResult, planRun } from '../library/conductor/planner.js';
+import { visible } from '../library/context/fence.js';
 import { fail } from '../library/errors.js';
 import type { PlanRunRecord } from '../library/model/run.js';
 import { claraHome } from '../library/node/home.js';
@@ -58,6 +59,8 @@ function noticeLines(context: Context, notice: PlanNotice): string[] {
   const p = context.printer.paint;
   const room = Math.max(20, context.printer.columns - 6);
   switch (notice.type) {
+    case 'program_disclosure':
+      return [];
     case 'started': {
       const { run } = notice;
       return [
@@ -177,10 +180,19 @@ export async function startPlanRun(
       },
       by,
       job,
+      ...(typeof input['program-item'] === 'string' && { programItem: input['program-item'] }),
       ...(typeof input.agent === 'string' && { agent: input.agent }),
       ...(typeof input.model === 'string' && { model: input.model }),
       signal: stop.signal,
       onNotice(notice) {
+        if (notice.type === 'program_disclosure') {
+          const { context: selected, agent, model } = notice;
+          const safe = (value: string) => visible(value, '');
+          context.io.stderr(
+            `Program context will be sent to agent:${safe(agent)} (${safe(model ?? 'agent default')}). Selected item ${safe(selected.item_id)} on board ${safe(selected.board_key)}; version ${safe(selected.board_version)}; portfolio tag ${safe(selected.portfolio_file_tag)}; observed ${safe(selected.observed_at)}. Includes recorded item fields, recorded ticket reference and ${selected.source_count} source metadata record(s); ${selected.omitted_sources} omitted. The added Program context excludes live ticket data, source URIs and document bodies. Normal planning or question context is also sent, and the agent retains its existing read access.\n`,
+          );
+          return;
+        }
         if (!human) return;
         if (notice.type === 'started') {
           const adapter = (context.io.agents?.() ?? builtInAdapters()).find(

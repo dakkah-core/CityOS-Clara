@@ -4,9 +4,13 @@ import { dirname, join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   applyExchange,
+  applyGraphExchange,
   captureExchange,
+  type GraphExchangeMapping,
   planExchange,
+  planGraphExchange,
   rollbackExchange,
+  rollbackGraphExchange,
 } from '../../library/program/exchange-candidate.js';
 import { byteHash } from '../../library/program/exchange-json.js';
 import { tempDir } from '../helpers/tmp.js';
@@ -90,5 +94,35 @@ describe('disposable file exchange rehearsal', () => {
       rollbackExchange(applied.receipt, readTarget(), plan, plan.digest, envelope),
     ).toThrow();
     expect(readTarget()).toEqual(concurrent);
+  });
+
+  it('reads back and rolls back a graph proposal on an isolated copy', () => {
+    const root = tempDir('clara-graph-rehearsal-');
+    const fixtureRoot = join('test', 'fixtures', 'program-exchange');
+    const before = readFileSync(join(fixtureRoot, 'target.json'));
+    const targetPath = join(root, 'target.json');
+    const nextPath = join(root, 'next.json');
+    writeFileSync(targetPath, before, { flag: 'wx' });
+    const envelope = captureExchange(readFileSync(join(fixtureRoot, 'source.json')), {
+      namespace: 'synthetic',
+      revision: 'r1',
+      observed_at: '2026-12-15T00:00:00Z',
+    });
+    const mapping = JSON.parse(
+      readFileSync(join(fixtureRoot, 'mapping.json'), 'utf8'),
+    ) as GraphExchangeMapping;
+    const plan = planGraphExchange(envelope, mapping, before);
+    const applied = applyGraphExchange(plan, plan.digest, envelope, readFileSync(targetPath));
+    if (!applied.receipt) throw new Error('Expected a new application');
+    writeFileSync(nextPath, applied.bytes, { flag: 'wx' });
+    expect(byteHash(readFileSync(targetPath))).toBe(plan.target_sha256);
+    renameSync(nextPath, targetPath);
+    const observed = readFileSync(targetPath);
+    expect(byteHash(observed)).toBe(plan.post_sha256);
+    expect(applyGraphExchange(plan, plan.digest, envelope, observed).replay).toBe(true);
+    const restored = rollbackGraphExchange(applied.receipt, observed, plan, plan.digest, envelope);
+    writeFileSync(nextPath, restored, { flag: 'wx' });
+    renameSync(nextPath, targetPath);
+    expect(readFileSync(targetPath)).toEqual(before);
   });
 });

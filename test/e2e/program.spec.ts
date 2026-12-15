@@ -571,7 +571,10 @@ test('ticket detail shows multiple scoped Program links and preserves exact item
   await board.open(page, 'review');
   await page.getByRole('link', { name: /PAY-3/ }).click();
   await expect(page).toHaveURL(/#\/review\?ticket=PAY-3$/);
-  await page.getByRole('heading', { name: /PAY-3/ }).getByRole('link').click();
+  await page
+    .getByRole('region', { name: 'PAY-3 Tokenise card numbers before they reach the API' })
+    .getByRole('link', { name: 'PAY-3 Tokenise card numbers before they reach the API' })
+    .click();
   await expect(page).toHaveURL(/#\/ticket\/PAY-3$/);
   await expect(page.getByRole('region', { name: 'Program links' })).toContainText(
     'Showing 2 of 2 recorded links',

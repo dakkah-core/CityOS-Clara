@@ -365,13 +365,19 @@ export function httpClient(options: HttpOptions): ClaraClient {
       return body.value as { link: string };
     },
 
-    async assistantStatus(signal?: AbortSignal): Promise<AssistantStatus> {
+    async assistantStatus(
+      signal?: AbortSignal,
+      provider?: import('../../library/assistant/types.js').AssistantProviderId,
+    ): Promise<AssistantStatus> {
       const { parseAssistantStatus } = await import('./assistant-wire.js');
-      const body = await request('api/assistant/status', {
-        headers: headers(),
-        cache: 'no-store',
-        signal,
-      });
+      const body = await request(
+        `api/assistant/status${provider === undefined ? '' : `?provider=${provider}`}`,
+        {
+          headers: headers(),
+          cache: 'no-store',
+          signal,
+        },
+      );
       const parsed = parseAssistantStatus(body.value);
       if (parsed === undefined)
         throw new CallError(
@@ -386,12 +392,13 @@ export function httpClient(options: HttpOptions): ClaraClient {
     async saveAssistantPreference(
       model: string,
       expectedTag: string | null,
+      provider: import('../../library/assistant/types.js').AssistantProviderId = 'opencodex',
     ): Promise<AssistantStatus> {
       const { parseAssistantStatus } = await import('./assistant-wire.js');
       const body = await request('api/assistant/preference', {
         method: 'POST',
         headers: headers({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ model, expected_tag: expectedTag }),
+        body: JSON.stringify({ provider, model, expected_tag: expectedTag }),
         cache: 'no-store',
       });
       const parsed = parseAssistantStatus(body.value);

@@ -248,8 +248,15 @@ export interface ClaraClient {
    */
   attachment?(path: string): Promise<string>;
   /** Local `clara serve` only; hosted and snapshot clients do not offer a model provider. */
-  assistantStatus?(signal?: AbortSignal): Promise<AssistantStatus>;
-  saveAssistantPreference?(model: string, expectedTag: string | null): Promise<AssistantStatus>;
+  assistantStatus?(
+    signal?: AbortSignal,
+    provider?: import('../../library/assistant/types.js').AssistantProviderId,
+  ): Promise<AssistantStatus>;
+  saveAssistantPreference?(
+    model: string,
+    expectedTag: string | null,
+    provider?: import('../../library/assistant/types.js').AssistantProviderId,
+  ): Promise<AssistantStatus>;
   assistantProgram?(
     input: {
       item_id: string;

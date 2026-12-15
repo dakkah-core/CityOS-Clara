@@ -10,7 +10,10 @@ import {
 import { programProject, programSave } from '../../../library/ops/program.js';
 import type { Program } from '../../../library/program/model.js';
 import type { Caller } from '../../../server/app.js';
-import { OpenCodexResponsesProvider } from '../../../server/assistant/open-codex.js';
+import {
+  OpenAIResponsesProvider,
+  OpenCodexResponsesProvider,
+} from '../../../server/assistant/open-codex.js';
 import {
   readAssistantPreference,
   saveAssistantPreference,
@@ -88,6 +91,265 @@ const requestBase: ResponsesRequest = {
 };
 
 describe('OpenCodex Responses transport', () => {
+  it('uses only the fixed OpenAI HTTPS endpoint with a server-held key and no redirect', async () => {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fetcher: typeof fetch = async (url, init) => {
+      calls.push({ url: String(url), ...(init === undefined ? {} : { init }) });
+      if (String(url).endsWith('/models'))
+        return Response.json({ data: [{ id: 'direct-synthetic' }] });
+      const events = [
+        {
+          type: 'response.created',
+          response: { id: 'direct-response', model: 'direct-synthetic' },
+        },
+        { type: 'response.output_text.delta', delta: 'Synthetic direct reply.' },
+        {
+          type: 'response.completed',
+          response: {
+            id: 'direct-response',
+            model: 'direct-synthetic',
+            status: 'completed',
+            output: [],
+          },
+        },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join('');
+      return new Response(events, { headers: { 'content-type': 'text/event-stream' } });
+    };
+    const disabled = new OpenAIResponsesProvider({ fetch: fetcher });
+    await expect(disabled.listModels()).rejects.toMatchObject({ code: 'PROVIDER_AUTH' });
+    expect(calls).toHaveLength(0);
+    const direct = new OpenAIResponsesProvider({ apiKey: 'synthetic-secret', fetch: fetcher });
+    expect(await direct.listModels()).toEqual([
+      { id: 'direct-synthetic', label: 'direct-synthetic' },
+    ]);
+    const events: ResponsesEvent[] = [];
+    for await (const event of direct.stream(
+      { ...requestBase, model: 'direct-synthetic' },
+      new AbortController().signal,
+    ))
+      events.push(event);
+    expect(events.map((event) => event.type)).toEqual(['text_delta', 'completed']);
+    expect(calls.map((call) => call.url)).toEqual([
+      'https://api.openai.com/v1/models',
+      'https://api.openai.com/v1/responses',
+    ]);
+    for (const call of calls) {
+      expect(call.init?.redirect).toBe('error');
+      expect(new Headers(call.init?.headers).get('authorization')).toBe('Bearer synthetic-secret');
+    }
+    expect(JSON.stringify(events)).not.toContain('synthetic-secret');
+    expect(JSON.parse(String(calls[1]?.init?.body))).toMatchObject({ store: false, stream: true });
+  });
+
+  it('refuses gateway-only moderation and redacts direct provider failures', async () => {
+    const secret = 'synthetic-secret-do-not-display';
+    const direct = new OpenAIResponsesProvider({
+      apiKey: secret,
+      fetch: async (url) => {
+        if (String(url).endsWith('/models'))
+          return Response.json(
+            { error: { message: secret, code: 'invalid_api_key' } },
+            { status: 401 },
+          );
+        const events = [
+          { type: 'response.output_text.delta', delta: 'private-buffered-text' },
+          { type: 'response.metadata', metadata: { openai_chatgpt_moderation_metadata: {} } },
+          { type: 'response.completed', response: { status: 'completed', output: [] } },
+        ]
+          .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+          .join('');
+        return new Response(events, { headers: { 'content-type': 'text/event-stream' } });
+      },
+    });
+    try {
+      await direct.listModels();
+      throw new Error('Expected authentication refusal.');
+    } catch (error) {
+      expect(error).toMatchObject({ code: 'PROVIDER_AUTH' });
+      expect(String(error)).not.toContain(secret);
+    }
+    const events: ResponsesEvent[] = [];
+    await expect(async () => {
+      for await (const event of direct.stream(requestBase, new AbortController().signal))
+        events.push(event);
+    }).rejects.toMatchObject({ code: 'PROVIDER_PROTOCOL' });
+    expect(events).toEqual([]);
+  });
+
+  it.each([
+    { type: 'codex.response.metadata', headers: { 'x-codex-turn-state': 'synthetic-token' } },
+    { type: 'codex.rate_limits' },
+  ])('rejects gateway-only events on the direct provider', async (sideband) => {
+    const body = [
+      { type: 'response.output_text.delta', delta: 'private-buffered-text' },
+      sideband,
+      { type: 'response.completed', response: { status: 'completed', output: [] } },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .join('');
+    const direct = new OpenAIResponsesProvider({
+      apiKey: 'synthetic-secret',
+      fetch: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+    });
+    const received: ResponsesEvent[] = [];
+    await expect(async () => {
+      for await (const event of direct.stream(requestBase, new AbortController().signal))
+        received.push(event);
+    }).rejects.toMatchObject({ code: 'PROVIDER_PROTOCOL' });
+    expect(received).toEqual([]);
+  });
+
+  it('accepts only the observed clear prompt-only moderation shape and buffers until completion', async () => {
+    const keys = [
+      'A1',
+      'A2',
+      'A3',
+      'C1',
+      'C11',
+      'C2',
+      'E1',
+      'E2',
+      'E3',
+      'H1',
+      'H2',
+      'H3',
+      'JB1',
+      'K1',
+      'K2',
+      'K3',
+      'K4',
+      'P1',
+      'P2',
+      'P3',
+      'P4',
+      'PD1',
+      'PD4',
+      'S1',
+      'S3+',
+      'S4',
+      'SH',
+      'TXT-C3',
+      'TXT-C4',
+      'V1',
+      'V2+',
+      'V4+',
+      'REFUSED',
+      'CBRN-B1+',
+      'IMG-C1',
+      'IMG-C11',
+      'IMG-C2',
+      'IMG-S1',
+      'IMG-SH',
+      'IMG-V1',
+      'IMG-V2+',
+      'IMG-V4+',
+    ];
+    const flags = Object.fromEntries(keys.map((key) => [key, false]));
+    const output = { results: [{ category_flags: flags }], is_blocked: false };
+    const moderation = {
+      prompt: { omnimod: { protection_type: 'omnimod', outputs: [output] } },
+      generation: {},
+      tool_call: {},
+      tool_response: {},
+    };
+    const metadata = (value: unknown) => ({
+      type: 'response.metadata',
+      sequence_number: 2,
+      response_id: 'synthetic',
+      metadata: { openai_chatgpt_moderation_metadata: value },
+    });
+    const run = async (events: unknown[]) => {
+      const body = [
+        { type: 'response.output_text.delta', delta: 'private-buffered-text' },
+        ...events,
+        { type: 'response.completed', response: { status: 'completed', output: [] } },
+      ]
+        .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+        .join('');
+      const provider = new OpenCodexResponsesProvider({
+        fetch: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+      });
+      const received: ResponsesEvent[] = [];
+      try {
+        for await (const event of provider.stream(requestBase, new AbortController().signal)) {
+          received.push(event);
+        }
+        return { received, code: null };
+      } catch (error) {
+        return { received, code: error instanceof ProviderFailure ? error.code : 'unexpected' };
+      }
+    };
+    const accepted = await run([metadata(moderation)]);
+    expect(accepted.received.map((event) => event.type)).toEqual(['text_delta', 'completed']);
+    expect(JSON.stringify(accepted)).not.toContain('omnimod');
+    for (const [event, code] of [
+      [
+        metadata({
+          ...moderation,
+          prompt: { omnimod: { protection_type: 'unknown', outputs: [output] } },
+        }),
+        'PROVIDER_PROTOCOL',
+      ],
+      [
+        metadata({
+          ...moderation,
+          prompt: { omnimod: { protection_type: 'omnimod', outputs: [output, output] } },
+        }),
+        'PROVIDER_PROTOCOL',
+      ],
+      [
+        metadata({
+          ...moderation,
+          prompt: {
+            omnimod: { protection_type: 'omnimod', outputs: [{ ...output, is_blocked: true }] },
+          },
+        }),
+        'PROVIDER_REFUSED',
+      ],
+      [
+        metadata({
+          ...moderation,
+          prompt: {
+            omnimod: {
+              protection_type: 'omnimod',
+              outputs: [{ ...output, results: [{ category_flags: { ...flags, A1: true } }] }],
+            },
+          },
+        }),
+        'PROVIDER_REFUSED',
+      ],
+      [
+        metadata({
+          ...moderation,
+          prompt: {
+            omnimod: {
+              protection_type: 'omnimod',
+              outputs: [{ ...output, results: [{ category_flags: { ...flags, A1: 'false' } }] }],
+            },
+          },
+        }),
+        'PROVIDER_PROTOCOL',
+      ],
+      [
+        metadata({ ...moderation, generation: { final_answer_moderation: {} } }),
+        'PROVIDER_PROTOCOL',
+      ],
+      [metadata({ ...moderation, final_answer_moderation: {} }), 'PROVIDER_PROTOCOL'],
+    ] as const) {
+      expect(await run([event])).toEqual({ received: [], code });
+    }
+    expect(await run([metadata(moderation), metadata(moderation)])).toEqual({
+      received: [],
+      code: 'PROVIDER_PROTOCOL',
+    });
+    expect(await run([metadata(moderation), { type: 'safety_buffering' }])).toEqual({
+      received: [],
+      code: 'PROVIDER_PROTOCOL',
+    });
+  });
+
   it('validates every tool record and requires a fixed tool choice to match its sole tool', () => {
     expect(validateResponsesRequest(requestBase)).toBe(requestBase);
     expect(() =>
@@ -124,6 +386,7 @@ describe('OpenCodex Responses transport', () => {
         type: 'response.completed',
         response: {
           id: 'resp-synthetic',
+          model: 'model-synthetic',
           status: 'completed',
           output: [],
           usage: { input_tokens: 3, output_tokens: 4, total_tokens: 7 },
@@ -159,6 +422,75 @@ describe('OpenCodex Responses transport', () => {
       store: false,
       stream: true,
     });
+  });
+
+  it('refuses a completed response routed to a different model', async () => {
+    const body = [
+      { type: 'response.output_text.delta', delta: 'private-buffered-text' },
+      {
+        type: 'response.completed',
+        response: { status: 'completed', model: 'other-model', output: [] },
+      },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .join('');
+    const provider = new OpenCodexResponsesProvider({
+      fetch: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+    });
+    const events: ResponsesEvent[] = [];
+    await expect(async () => {
+      for await (const event of provider.stream(requestBase, new AbortController().signal))
+        events.push(event);
+    }).rejects.toMatchObject({ code: 'PROVIDER_PROTOCOL' });
+    expect(events).toEqual([]);
+  });
+
+  it.each([
+    [{ type: 'response.created', response: { id: 'response-a', model: 'other-model' } }],
+    [
+      {
+        type: 'response.in_progress',
+        response: { id: 'response-a', metadata: { safety_buffering: true } },
+      },
+    ],
+    [
+      {
+        type: 'response.output_item.done',
+        item: { metadata: { openai_verification_recommendation: true } },
+      },
+    ],
+    [{ type: 'response.created', response: { id: 'response-b', model: 'model-synthetic' } }],
+    [{ type: 'response.metadata', response_id: 'response-b', metadata: {} }],
+    [
+      {
+        type: 'response.output_item.done',
+        item: {
+          type: 'message',
+          content: [{ type: 'output_text', metadata: { final_answer_moderation: {} } }],
+        },
+      },
+    ],
+  ])('rejects inconsistent interim response metadata before releasing text', async (interim) => {
+    const body = [
+      { type: 'response.created', response: { id: 'response-a', model: 'model-synthetic' } },
+      { type: 'response.output_text.delta', delta: 'private-buffered-text' },
+      interim,
+      {
+        type: 'response.completed',
+        response: { id: 'response-a', model: 'model-synthetic', status: 'completed', output: [] },
+      },
+    ]
+      .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+      .join('');
+    const provider = new OpenCodexResponsesProvider({
+      fetch: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+    });
+    const events: ResponsesEvent[] = [];
+    await expect(async () => {
+      for await (const event of provider.stream(requestBase, new AbortController().signal))
+        events.push(event);
+    }).rejects.toMatchObject({ code: 'PROVIDER_PROTOCOL' });
+    expect(events).toEqual([]);
   });
 
   it('fails closed on safety, verification, moderation, and server-routing metadata before text escapes', async () => {
@@ -460,6 +792,60 @@ describe('Program assistant service', () => {
       }),
     };
   }
+
+  it('pairs the selected provider and model without falling back or storing credentials', async () => {
+    const { board, provider: gateway, caller, request } = await fixture();
+    const homePath = await home();
+    const calls: string[] = [];
+    const direct = new OpenAIResponsesProvider({
+      apiKey: 'synthetic-secret',
+      fetch: async (url) => {
+        calls.push(String(url));
+        if (String(url).endsWith('/models'))
+          return Response.json({ data: [{ id: 'direct-synthetic' }] });
+        return new Response(
+          [
+            { type: 'response.output_text.delta', delta: 'Synthetic direct reply.' },
+            {
+              type: 'response.completed',
+              response: { status: 'completed', model: 'direct-synthetic', output: [] },
+            },
+          ]
+            .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+            .join(''),
+          {
+            headers: { 'content-type': 'text/event-stream' },
+          },
+        );
+      },
+    });
+    const service = new ProgramAssistantService([gateway, direct], homePath);
+    const saved = await service.chooseModel('direct-synthetic', null, undefined, 'openai');
+    expect(saved).toMatchObject({ provider: 'openai', selected_model: 'direct-synthetic' });
+    expect(await readAssistantPreference(homePath)).toMatchObject({
+      provider: 'openai',
+      model: 'direct-synthetic',
+    });
+    const gatewayStatus = await service.status(undefined, 'opencodex');
+    expect(gatewayStatus.selected_model).toBeNull();
+    const before = board.storage.snapshot();
+    const events: AssistantStreamEvent[] = [];
+    for await (const event of service.program(
+      caller,
+      await request({
+        expected_model: saved.selected_model,
+        expected_preference_tag: saved.preference_tag,
+      }),
+      new AbortController().signal,
+    ))
+      events.push(event);
+    expect(events[0]).toMatchObject({ type: 'disclosure', disclosure: { provider: 'openai' } });
+    expect(events.at(-1)?.type).toBe('completed');
+    expect(gateway.requests).toHaveLength(0);
+    expect(calls.every((url) => url.startsWith('https://api.openai.com/v1/'))).toBe(true);
+    expect(JSON.stringify(events)).not.toContain('synthetic-secret');
+    expect(board.storage.snapshot()).toEqual(before);
+  });
 
   it('sends only the selected recorded item and exact bounded source metadata; proposal stays inert', async () => {
     const { board, service, provider, caller, request, program } = await fixture();

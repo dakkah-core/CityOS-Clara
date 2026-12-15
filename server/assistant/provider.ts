@@ -1,3 +1,5 @@
+import type { AssistantProviderId } from '../../library/assistant/types.js';
+
 /**
  * A server-only seam for model providers. This is deliberately separate from AgentAdapter:
  * an adapter starts a local CLI process, while a provider speaks an inference protocol.
@@ -203,7 +205,7 @@ export function validateResponsesRequest(value: ResponsesRequest): ResponsesRequ
 
 /** The minimum protocol surface the Clara assistant needs from a provider. */
 export interface ModelProvider {
-  readonly id: string;
+  readonly id: AssistantProviderId;
   readonly title: string;
   readonly disclosure: string;
   listModels(signal?: AbortSignal): Promise<readonly ProviderModel[]>;

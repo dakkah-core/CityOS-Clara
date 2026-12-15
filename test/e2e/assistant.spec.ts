@@ -9,6 +9,62 @@ import {
 import type { ProgramProjection } from '../../library/program/projection.js';
 import { expect, seriousViolations, test } from './clara.js';
 
+test('Settings keeps direct provider and model choices paired without sending Program context', async ({
+  page,
+  board,
+}) => {
+  let selectedProvider: 'opencodex' | 'openai' = 'opencodex';
+  let selectedModel: string | null = null;
+  let tag: string | null = null;
+  const reads: string[] = [];
+  const writes: unknown[] = [];
+  const status = (provider: 'opencodex' | 'openai') => ({
+    provider,
+    title: provider === 'openai' ? 'OpenAI direct API' : 'OpenCodex local gateway',
+    disclosure: provider === 'openai' ? 'Direct HTTPS may incur charges.' : 'Local gateway.',
+    available: true,
+    models: [{ id: `${provider}-synthetic`, label: `${provider}-synthetic` }],
+    selected_model: provider === selectedProvider ? selectedModel : null,
+    preference_tag: tag,
+  });
+  await page.route('**/api/assistant/status*', async (route) => {
+    const url = new URL(route.request().url());
+    const provider =
+      url.searchParams.get('provider') === 'openai'
+        ? 'openai'
+        : url.searchParams.get('provider') === 'opencodex'
+          ? 'opencodex'
+          : selectedProvider;
+    reads.push(provider);
+    await route.fulfill({ json: { ok: true, value: status(provider) } });
+  });
+  await page.route('**/api/assistant/preference', async (route) => {
+    const input = route.request().postDataJSON() as {
+      provider: 'opencodex' | 'openai';
+      model: string;
+      expected_tag: string | null;
+    };
+    writes.push(input);
+    expect(input.expected_tag).toBe(tag);
+    selectedProvider = input.provider;
+    selectedModel = input.model;
+    tag = 'synthetic-preference-tag';
+    await route.fulfill({ json: { ok: true, value: status(selectedProvider) } });
+  });
+  await board.open(page, 'settings?section=settings-model-provider');
+  await page.getByLabel('Provider', { exact: true }).selectOption('openai');
+  await page.getByLabel('OpenAI direct API model').selectOption('openai-synthetic');
+  await page.getByRole('button', { name: 'Save model choice' }).click();
+  await expect(
+    page.getByText('Selected openai-synthetic for this machine’s OpenAI direct API assistant.'),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('Provider', { exact: true })).toHaveValue('openai');
+  await expect(page.getByLabel('OpenAI direct API model')).toHaveValue('openai-synthetic');
+  expect(reads).toContain('openai');
+  expect(writes).toEqual([{ provider: 'openai', model: 'openai-synthetic', expected_tag: null }]);
+});
+
 test('Settings selection, reviewed disclosure and human Apply stay on one local Program item', async ({
   page,
   board,
@@ -118,7 +174,7 @@ test('Settings selection, reviewed disclosure and human Apply stay on one local 
       board_identity_state: 'unbound' as const,
       board_version: reading.board_version,
       portfolio_file_tag: reading.portfolio_file_tag,
-      observed_at: reading.observed_at,
+      observed_at: new Date(Date.parse(reading.observed_at) + 1000).toISOString(),
       included: {
         program_items: 1 as const,
         ticket_summaries: 0 as const,

@@ -37,7 +37,7 @@ function expectedDisclosure(
   const sourceIds = item.source_ids ?? [];
   const sourceCount = programAssistantSources(reading.program, item).length;
   return {
-    provider: 'opencodex',
+    provider: status.provider,
     provider_title: status.title,
     model: status.selected_model,
     preference_tag: status.preference_tag,
@@ -72,7 +72,8 @@ function sameObservation(a: AssistantDisclosure, b: AssistantDisclosure): boolea
     a.board_identity_state === b.board_identity_state &&
     a.board_version === b.board_version &&
     a.portfolio_file_tag === b.portfolio_file_tag &&
-    a.observed_at === b.observed_at &&
+    // Each projection is read separately. Its observation time can advance while
+    // the fenced board and portfolio revisions remain identical.
     a.ticket_reference_recorded === b.ticket_reference_recorded &&
     a.included.program_items === b.included.program_items &&
     a.included.ticket_summaries === b.included.ticket_summaries &&
@@ -172,6 +173,7 @@ export function ProgramAssistant({
     setError(undefined);
     setNotice(undefined);
     let complete = false;
+    let disclosureMismatch = false;
     let heldProposal: ProgramScheduleProposal | undefined;
     try {
       const events: AsyncGenerator<AssistantStreamEvent> = run(
@@ -191,6 +193,7 @@ export function ProgramAssistant({
         if (active.signal.aborted) break;
         if (event.type === 'disclosure') {
           if (!sameObservation(plannedDisclosure, event.disclosure)) {
+            disclosureMismatch = true;
             active.abort();
             throw new Error(
               'The Program context changed before the request. Refresh the Program view, review the disclosure and ask again.',
@@ -227,8 +230,11 @@ export function ProgramAssistant({
     } catch (cause) {
       setPendingProposal(undefined);
       setProposal(undefined);
-      setError(active.signal.aborted ? undefined : safeError(cause));
-      if (active.signal.aborted) setNotice('Cancelled. No proposal was completed or saved.');
+      if (active.signal.aborted && !disclosureMismatch) {
+        setNotice('Cancelled. No proposal was completed or saved.');
+      } else {
+        setError(safeError(cause));
+      }
     } finally {
       setBusy(false);
       if (controller.current === active) controller.current = undefined;
@@ -310,11 +316,10 @@ export function ProgramAssistant({
     <section class={css.panel} aria-labelledby={`program-assistant-${item.id}`}>
       <h4 id={`program-assistant-${item.id}`}>Program assistant</h4>
       <p class={css.muted}>
-        A local OpenCodex request can route to its configured upstream model provider. Any schedule
-        change is only a draft for this recorded Program portfolio; it is not a CityOS baseline
-        commitment.
+        Requests use the provider selected in Settings. Any schedule change is a draft for this
+        recorded Program portfolio. It carries no CityOS baseline commitment.
       </p>
-      {loadingStatus ? <p role="status">Checking OpenCodex availability…</p> : null}
+      {loadingStatus ? <p role="status">Checking model provider availability…</p> : null}
       {status?.unavailable ? (
         <p role="alert" class={css.error}>
           {status.unavailable.message}
@@ -425,13 +430,14 @@ export function ProgramAssistant({
               }}
             />
             <span>
-              I reviewed the scope above and confirm sending it with my question to OpenCodex.
+              I reviewed the scope above and confirm sending it with my question to{' '}
+              {status.provider === 'opencodex' ? 'OpenCodex' : 'OpenAI direct API'}.
             </span>
           </label>
         ) : null}
         <div class={css.mapControls}>
           <Button type="submit" kind="primary" disabled={!canAsk}>
-            Ask OpenCodex
+            Ask {status?.provider === 'openai' ? 'OpenAI' : 'OpenCodex'}
           </Button>
           {busy ? <Button onClick={cancel}>Cancel request</Button> : null}
           <Button

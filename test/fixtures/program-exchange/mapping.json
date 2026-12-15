@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "records": [
+    { "source_id": "root-record", "disposition": "bind", "target_kind": "item", "target_id": "root", "fields": {} },
+    { "source_id": "child-record", "disposition": "map", "target_kind": "item", "target_id": "child", "create": true, "fields": {
+      "title": { "target": "title" }, "kind": { "target": "kind" }, "parent": { "target": "parent_id" }, "sources": { "target": "source_ids" }
+    } },
+    { "source_id": "edge-record", "disposition": "map", "target_kind": "relationship", "target_id": "dependency", "create": true, "fields": {
+      "kind": { "target": "kind" }, "from": { "target": "from_id" }, "to": { "target": "to_id" }, "sources": { "target": "source_ids" }
+    } },
+    { "source_id": "source-record", "disposition": "map", "target_kind": "source", "target_id": "design-note", "create": true, "fields": {
+      "title": { "target": "title" }, "revision": { "target": "revision" }
+    } }
+  ]
+}

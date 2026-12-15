@@ -248,7 +248,14 @@ export function createApp(options: AppOptions): Hono {
 
     api.get('/assistant/status', async (c) => {
       await person(c.req.raw);
-      return c.json({ ok: true, value: await assistant.status(c.req.raw.signal) });
+      const provider = c.req.query('provider');
+      if (provider !== undefined && provider !== 'opencodex' && provider !== 'openai') {
+        return c.json(
+          { ok: false, error: { code: 'INVALID_INPUT', message: 'Choose a supported provider.' } },
+          400,
+        );
+      }
+      return c.json({ ok: true, value: await assistant.status(c.req.raw.signal, provider) });
     });
 
     api.post('/assistant/preference', async (c) => {
@@ -266,7 +273,10 @@ export function createApp(options: AppOptions): Hono {
         typeof input !== 'object' ||
         input === null ||
         Array.isArray(input) ||
-        Object.keys(input).some((key) => !['model', 'expected_tag'].includes(key)) ||
+        Object.keys(input).some((key) => !['provider', 'model', 'expected_tag'].includes(key)) ||
+        ((input as { provider?: unknown }).provider !== undefined &&
+          (input as { provider?: unknown }).provider !== 'opencodex' &&
+          (input as { provider?: unknown }).provider !== 'openai') ||
         typeof (input as { model?: unknown }).model !== 'string' ||
         ((input as { expected_tag?: unknown }).expected_tag !== null &&
           typeof (input as { expected_tag?: unknown }).expected_tag !== 'string')
@@ -274,7 +284,7 @@ export function createApp(options: AppOptions): Hono {
         return c.json(
           {
             ok: false,
-            error: { code: 'INVALID_INPUT', message: 'Choose a listed OpenCodex model.' },
+            error: { code: 'INVALID_INPUT', message: 'Choose a listed provider and model.' },
           },
           400,
         );
@@ -282,7 +292,8 @@ export function createApp(options: AppOptions): Hono {
       const model = (input as { model: string }).model;
       const expectedTag = (input as { expected_tag: string | null }).expected_tag;
       try {
-        const value = await assistant.chooseModel(model, expectedTag, c.req.raw.signal);
+        const provider = (input as { provider?: 'opencodex' | 'openai' }).provider ?? 'opencodex';
+        const value = await assistant.chooseModel(model, expectedTag, c.req.raw.signal, provider);
         return c.json({ ok: true, value });
       } catch (error) {
         const safe = assistantError(error);

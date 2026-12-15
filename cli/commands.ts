@@ -738,6 +738,12 @@ export const COMMANDS: readonly CommandSpec[] = [
     uses: ['idea.get', 'knowledge.list', 'plan.show'],
     flags: [
       {
+        key: 'program-item',
+        kind: 'text',
+        description:
+          'Share one recorded Program item with the explicitly named agent. Person only; requires --agent.',
+      },
+      {
         key: 'update',
         kind: 'switch',
         description: 'Compare the idea with the board and propose what to add, change and archive.',
@@ -1216,6 +1222,12 @@ export const COMMANDS: readonly CommandSpec[] = [
     args: [{ key: 'question', rest: true }],
     uses: ['idea.get', 'knowledge.list', 'knowledge.get'],
     flags: [
+      {
+        key: 'program-item',
+        kind: 'text',
+        description:
+          'Share one recorded Program item with the explicitly named agent. Person only; requires --agent.',
+      },
       {
         key: 'agent',
         kind: 'text',

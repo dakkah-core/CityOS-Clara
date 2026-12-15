@@ -1,3 +1,4 @@
+import type { AssistantProviderId } from '../../library/assistant/types.js';
 import type { ModelProvider, ProviderModel, ResponsesEvent, ResponsesRequest } from './provider.js';
 import {
   assertNoProviderRefusal,
@@ -64,7 +65,7 @@ function providerError(status: number | undefined, rawCode?: unknown): ProviderF
   ) {
     return new ProviderFailure(
       'PROVIDER_RATE_LIMIT',
-      'OpenCodex or the selected model is rate limited.',
+      'The provider or selected model is rate limited.',
       status,
     );
   }
@@ -72,7 +73,11 @@ function providerError(status: number | undefined, rawCode?: unknown): ProviderF
     code !== undefined &&
     ['invalid_api_key', 'authentication_error', 'permission_denied', 'unauthorized'].includes(code)
   ) {
-    return new ProviderFailure('PROVIDER_AUTH', 'OpenCodex refused Clara’s local request.', status);
+    return new ProviderFailure(
+      'PROVIDER_AUTH',
+      'The model provider refused Clara’s request.',
+      status,
+    );
   }
   if (
     code !== undefined &&
@@ -87,24 +92,28 @@ function providerError(status: number | undefined, rawCode?: unknown): ProviderF
   if (code !== undefined && ['request_timeout', 'timeout'].includes(code)) {
     return new ProviderFailure(
       'PROVIDER_TIMEOUT',
-      'OpenCodex did not answer before the time limit.',
+      'The model provider did not answer before the time limit.',
       status,
     );
   }
   if (code !== undefined && ['invalid_request_error', 'bad_request'].includes(code)) {
     return new ProviderFailure(
       'PROVIDER_BAD_REQUEST',
-      'OpenCodex did not accept Clara’s request.',
+      'The model provider did not accept Clara’s request.',
       status,
     );
   }
   if (status === 401 || status === 403) {
-    return new ProviderFailure('PROVIDER_AUTH', 'OpenCodex refused Clara’s local request.', status);
+    return new ProviderFailure(
+      'PROVIDER_AUTH',
+      'The model provider refused Clara’s request.',
+      status,
+    );
   }
   if (status === 429) {
     return new ProviderFailure(
       'PROVIDER_RATE_LIMIT',
-      'OpenCodex or the selected model is rate limited.',
+      'The provider or selected model is rate limited.',
       status,
     );
   }
@@ -118,20 +127,20 @@ function providerError(status: number | undefined, rawCode?: unknown): ProviderF
   if (status !== undefined && status >= 500) {
     return new ProviderFailure(
       'PROVIDER_UNAVAILABLE',
-      'OpenCodex could not complete the request.',
+      'The model provider could not complete the request.',
       status,
     );
   }
   if (status === 400 || status === 422) {
     return new ProviderFailure(
       'PROVIDER_BAD_REQUEST',
-      'OpenCodex did not accept Clara’s request.',
+      'The model provider did not accept Clara’s request.',
       status,
     );
   }
   return new ProviderFailure(
     'PROVIDER_PROTOCOL',
-    'OpenCodex returned an unrecognized provider failure.',
+    'The model provider returned an unrecognized provider failure.',
     status,
   );
 }
@@ -151,7 +160,7 @@ async function boundedText(response: Response, limit: number): Promise<string> {
         await reader.cancel().catch(() => undefined);
         throw new ProviderFailure(
           'PROVIDER_OUTPUT_LIMIT',
-          'OpenCodex returned an oversized response.',
+          'The model provider returned an oversized response.',
         );
       }
       chunks.push(value);
@@ -165,7 +174,7 @@ async function boundedText(response: Response, limit: number): Promise<string> {
     try {
       return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     } catch {
-      throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex returned invalid UTF-8.');
+      throw new ProviderFailure('PROVIDER_PROTOCOL', 'The model provider returned invalid UTF-8.');
     }
   } finally {
     reader.releaseLock();
@@ -205,14 +214,14 @@ async function* dataFrames(
       if (total > STREAM_LIMIT) {
         throw new ProviderFailure(
           'PROVIDER_OUTPUT_LIMIT',
-          'The OpenCodex reply exceeded Clara’s limit.',
+          'The model reply exceeded Clara’s limit.',
         );
       }
       // The total stream and retained partial frame are both bounded before concatenation.
       if (encoder.encode(buffer).byteLength + value.byteLength > STREAM_LIMIT) {
         throw new ProviderFailure(
           'PROVIDER_OUTPUT_LIMIT',
-          'The OpenCodex reply exceeded Clara’s limit.',
+          'The model reply exceeded Clara’s limit.',
         );
       }
       try {
@@ -220,7 +229,7 @@ async function* dataFrames(
       } catch {
         throw new ProviderFailure(
           'PROVIDER_PROTOCOL',
-          'OpenCodex returned invalid UTF-8 in its stream.',
+          'The model provider returned invalid UTF-8 in its stream.',
         );
       }
       for (;;) {
@@ -231,7 +240,7 @@ async function* dataFrames(
         if (encoder.encode(frame).byteLength > FRAME_LIMIT) {
           throw new ProviderFailure(
             'PROVIDER_OUTPUT_LIMIT',
-            'An OpenCodex event exceeded Clara’s limit.',
+            'A model provider event exceeded Clara’s limit.',
           );
         }
         const data = dataFrom(frame);
@@ -240,11 +249,11 @@ async function* dataFrames(
       if (encoder.encode(buffer).byteLength > FRAME_LIMIT) {
         throw new ProviderFailure(
           'PROVIDER_OUTPUT_LIMIT',
-          'An OpenCodex event exceeded Clara’s limit.',
+          'A model provider event exceeded Clara’s limit.',
         );
       }
       if (signal.aborted) {
-        throw new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
+        throw new ProviderFailure('PROVIDER_CANCELLED', 'The model request was cancelled.');
       }
     }
     try {
@@ -252,7 +261,7 @@ async function* dataFrames(
     } catch {
       throw new ProviderFailure(
         'PROVIDER_PROTOCOL',
-        'OpenCodex returned invalid UTF-8 in its stream.',
+        'The model provider returned invalid UTF-8 in its stream.',
       );
     }
     if (buffer !== '') {
@@ -271,7 +280,10 @@ function modelsFrom(value: unknown): ProviderModel[] {
     value === null ||
     !Array.isArray((value as { data?: unknown }).data)
   ) {
-    throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex returned an unreadable model list.');
+    throw new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'The model provider returned an unreadable model list.',
+    );
   }
   const ids = new Set<string>();
   const models: ProviderModel[] = [];
@@ -322,6 +334,8 @@ const METADATA_CONTROL_KEYS = new Set([
   'x_codex_turn_state',
   'openai_verification_recommendation',
   'openai_chatgpt_moderation_metadata',
+  'final_answer_moderation',
+  'answer_moderation',
   'safety_buffering',
   'safety_buffering_released',
 ]);
@@ -346,20 +360,242 @@ function hasControlKey(value: unknown, includeType: boolean): boolean {
   return false;
 }
 
-function assertMetadataSupported(record: Record<string, unknown>): void {
+function assertMetadataSupported(record: Record<string, unknown>, expectedModel?: string): void {
   if (
     Object.hasOwn(record, 'safety_buffering') ||
     hasControlKey(record.metadata, true) ||
     hasControlKey(record.headers, false) ||
-    ['model', 'server_model', 'turn_state'].some((key) => Object.hasOwn(record, key))
+    (Object.hasOwn(record, 'model') &&
+      (expectedModel === undefined || record.model !== expectedModel)) ||
+    [
+      'server_model',
+      'openai_model',
+      'turn_state',
+      'final_answer_moderation',
+      'answer_moderation',
+      'openai_chatgpt_moderation_metadata',
+      'openai_verification_recommendation',
+      'safety_buffering_released',
+    ].some((key) => Object.hasOwn(record, key))
   ) {
     // These fields can alter model identity, verification, moderation, or safety buffering.
     // Clara does not implement those policies, so never stream or apply a response carrying them.
     throw new ProviderFailure(
       'PROVIDER_PROTOCOL',
-      'OpenCodex returned metadata Clara cannot safely interpret.',
+      'The model provider returned metadata Clara cannot safely interpret.',
     );
   }
+}
+
+function checkResponseEnvelope(
+  record: Record<string, unknown>,
+  model: string,
+  priorId: string | undefined,
+): string | undefined {
+  const protocolFailure = () =>
+    new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'The model provider sent inconsistent response metadata.',
+    );
+  let id = priorId;
+  const bind = (value: unknown) => {
+    if (value === undefined) return;
+    if (
+      typeof value !== 'string' ||
+      value.length === 0 ||
+      value.length > 256 ||
+      (id !== undefined && value !== id)
+    )
+      throw protocolFailure();
+    id = value;
+  };
+  bind(record.response_id);
+  assertMetadataSupported(record, model);
+  for (const key of ['response', 'item', 'part'] as const) {
+    const value = record[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'object' || value === null || Array.isArray(value))
+      throw protocolFailure();
+    const envelope = value as Record<string, unknown>;
+    assertMetadataSupported(envelope, model);
+    if (key === 'response') bind(envelope.id);
+  }
+  // Completed output can contain controls on message/content containers even when
+  // the outer response is clean. Inspect protocol containers only, never text or
+  // function arguments, and bound traversal of untrusted output.
+  const pending: unknown[] = [
+    record.response,
+    record.item,
+    record.part,
+    record.output,
+    record.content,
+  ];
+  let visited = 0;
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (value === null || typeof value !== 'object') continue;
+    if (++visited > 2_048) throw protocolFailure();
+    if (Array.isArray(value)) {
+      if (value.length > 2_048 || pending.length + value.length > 2_048) throw protocolFailure();
+      for (const entry of value) pending.push(entry);
+      continue;
+    }
+    const container = value as Record<string, unknown>;
+    assertMetadataSupported(container, model);
+    for (const key of ['response', 'item', 'part', 'output', 'content'] as const) {
+      if (container[key] !== undefined) pending.push(container[key]);
+    }
+  }
+  return id;
+}
+
+// The local gateway has been observed to emit this prompt-only moderation shape.
+// This is a narrow one-shot compatibility policy, not an answer-approval signal.
+const OMNIMOD_FLAGS = new Set([
+  'A1',
+  'A2',
+  'A3',
+  'C1',
+  'C11',
+  'C2',
+  'E1',
+  'E2',
+  'E3',
+  'H1',
+  'H2',
+  'H3',
+  'JB1',
+  'K1',
+  'K2',
+  'K3',
+  'K4',
+  'P1',
+  'P2',
+  'P3',
+  'P4',
+  'PD1',
+  'PD4',
+  'S1',
+  'S3+',
+  'S4',
+  'SH',
+  'TXT-C3',
+  'TXT-C4',
+  'V1',
+  'V2+',
+  'V4+',
+  'REFUSED',
+  'CBRN-B1+',
+  'IMG-C1',
+  'IMG-C11',
+  'IMG-C2',
+  'IMG-S1',
+  'IMG-SH',
+  'IMG-V1',
+  'IMG-V2+',
+  'IMG-V4+',
+]);
+
+function objectWithKeys(
+  value: unknown,
+  keys: readonly string[],
+  stage: string,
+): Record<string, unknown> {
+  const unsupported = () =>
+    new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      `The model provider returned unsupported moderation metadata (${stage}).`,
+    );
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw unsupported();
+  const record = value as Record<string, unknown>;
+  const actual = Object.keys(record);
+  if (actual.length !== keys.length || keys.some((key) => !Object.hasOwn(record, key))) {
+    throw unsupported();
+  }
+  return record;
+}
+
+function singleton(value: unknown): unknown {
+  if (!Array.isArray(value) || value.length !== 1) {
+    throw new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'The model provider returned unsupported moderation metadata.',
+    );
+  }
+  return value[0];
+}
+
+function assertPromptModeration(record: Record<string, unknown>): boolean {
+  const metadata = record.metadata;
+  if (
+    typeof metadata !== 'object' ||
+    metadata === null ||
+    !Object.hasOwn(metadata, 'openai_chatgpt_moderation_metadata')
+  )
+    return false;
+  // No additional event, metadata, answer, verification or safety fields are accepted.
+  const eventKeys = Object.keys(record);
+  if (
+    eventKeys.some(
+      (key) => !['type', 'sequence_number', 'response_id', 'metadata'].includes(key),
+    ) ||
+    (record.sequence_number !== undefined && !Number.isSafeInteger(record.sequence_number)) ||
+    (record.response_id !== undefined && typeof record.response_id !== 'string')
+  ) {
+    throw new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'The model provider returned unsupported moderation metadata.',
+    );
+  }
+  const outer = objectWithKeys(metadata, ['openai_chatgpt_moderation_metadata'], 'envelope');
+  const moderation = objectWithKeys(
+    outer.openai_chatgpt_moderation_metadata,
+    ['prompt', 'generation', 'tool_call', 'tool_response'],
+    'moderation',
+  );
+  objectWithKeys(moderation.generation, [], 'generation');
+  objectWithKeys(moderation.tool_call, [], 'tool_call');
+  objectWithKeys(moderation.tool_response, [], 'tool_response');
+  const prompt = objectWithKeys(moderation.prompt, ['omnimod'], 'prompt');
+  const omnimod = objectWithKeys(prompt.omnimod, ['protection_type', 'outputs'], 'omnimod');
+  if (omnimod.protection_type !== 'omnimod') {
+    throw new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'The model provider returned unsupported moderation metadata.',
+    );
+  }
+  const output = objectWithKeys(singleton(omnimod.outputs), ['results', 'is_blocked'], 'output');
+  if (typeof output.is_blocked !== 'boolean') {
+    throw new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'The model provider returned unsupported moderation metadata.',
+    );
+  }
+  if (output.is_blocked) refuseProviderReply();
+  const result = objectWithKeys(singleton(output.results), ['category_flags'], 'result');
+  const flags = result.category_flags;
+  if (
+    typeof flags !== 'object' ||
+    flags === null ||
+    Array.isArray(flags) ||
+    Object.keys(flags).length !== OMNIMOD_FLAGS.size
+  ) {
+    throw new ProviderFailure(
+      'PROVIDER_PROTOCOL',
+      'The model provider returned unsupported moderation metadata (flags).',
+    );
+  }
+  for (const [key, flag] of Object.entries(flags)) {
+    if (!OMNIMOD_FLAGS.has(key) || typeof flag !== 'boolean') {
+      throw new ProviderFailure(
+        'PROVIDER_PROTOCOL',
+        'The model provider returned unsupported moderation metadata (flag).',
+      );
+    }
+    if (flag) refuseProviderReply();
+  }
+  // The metadata is never forwarded, persisted or interpreted as answer approval.
+  return true;
 }
 
 function assertCodexTurnStateSideband(record: Record<string, unknown>): void {
@@ -390,7 +626,7 @@ function assertCodexTurnStateSideband(record: Record<string, unknown>): void {
   ) {
     throw new ProviderFailure(
       'PROVIDER_PROTOCOL',
-      'OpenCodex returned unsupported turn-routing metadata.',
+      'The model provider returned unsupported turn-routing metadata.',
     );
   }
 }
@@ -413,25 +649,40 @@ const INTERIM_EVENTS = new Set([
   'codex.rate_limits',
 ]);
 
-/** OpenCodex over loopback, using the OpenAI Responses API and no Codex CLI process. */
-export class OpenCodexResponsesProvider implements ModelProvider {
-  readonly id = 'opencodex';
-  readonly title = 'OpenCodex local gateway';
-  readonly disclosure =
-    'Clara sends the selected item context and your question to OpenCodex on this machine. OpenCodex may route the request to its configured upstream model provider.';
+/** Shared bounded Responses transport. Endpoint and credential policy are fixed by the
+ * concrete server-side provider, never by a browser or board setting. */
+class ResponsesTransport implements ModelProvider {
+  readonly id: AssistantProviderId;
+  readonly title: string;
+  readonly disclosure: string;
 
   private readonly base: URL;
   private readonly fetcher: typeof fetch;
   private readonly timeoutMs: number;
   private readonly headers: Record<string, string>;
 
-  constructor(options: OpenCodexOptions = {}) {
-    this.base = loopbackBase(options.baseUrl);
+  constructor(options: OpenCodexOptions, kind: AssistantProviderId, apiKey?: string) {
+    this.id = kind;
+    this.title = kind === 'opencodex' ? 'OpenCodex local gateway' : 'OpenAI direct API';
+    this.disclosure =
+      kind === 'opencodex'
+        ? 'Clara sends the selected item context and your question to OpenCodex on this machine. OpenCodex may route the request to its configured upstream model provider. Clara buffers replies and refuses flagged or unsupported moderation metadata. A reply has no independent answer approval and requires your review.'
+        : 'Clara sends the selected item context and your question directly to OpenAI over HTTPS. API usage may incur charges and is subject to your OpenAI account’s data policies. store:false does not guarantee zero retention. Review any proposal before applying it.';
+    this.base =
+      kind === 'opencodex' ? loopbackBase(options.baseUrl) : new URL('https://api.openai.com/v1/');
     this.fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-    this.headers = options.authToken?.trim()
-      ? { Authorization: `Bearer ${options.authToken.trim()}` }
-      : {};
+    const token = kind === 'opencodex' ? options.authToken?.trim() : apiKey?.trim();
+    this.headers = token ? { Authorization: `Bearer ${token}` } : {};
+  }
+
+  private requireConfigured(): void {
+    if (this.id === 'openai' && this.headers.Authorization === undefined) {
+      throw new ProviderFailure(
+        'PROVIDER_AUTH',
+        'Direct OpenAI is disabled. Configure CLARA_OPENAI_API_KEY in the Clara server process to enable it.',
+      );
+    }
   }
 
   private url(path: string): string {
@@ -446,30 +697,31 @@ export class OpenCodexResponsesProvider implements ModelProvider {
   private failure(error: unknown, signal?: AbortSignal, timeout?: AbortSignal): ProviderFailure {
     if (error instanceof ProviderFailure) return error;
     if (signal?.aborted) {
-      return new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
+      return new ProviderFailure('PROVIDER_CANCELLED', 'The model request was cancelled.');
     }
     if (timeout?.aborted || (error instanceof DOMException && error.name === 'TimeoutError')) {
       return new ProviderFailure(
         'PROVIDER_TIMEOUT',
-        'OpenCodex did not answer before the time limit.',
+        'The model provider did not answer before the time limit.',
       );
     }
     if (error instanceof DOMException && error.name === 'AbortError') {
       return new ProviderFailure(
         'PROVIDER_TIMEOUT',
-        'The OpenCodex request stopped before completion.',
+        'The model request stopped before completion.',
       );
     }
     if (error instanceof TypeError) {
       return new ProviderFailure(
         'PROVIDER_PROTOCOL',
-        'OpenCodex returned an invalid streamed response.',
+        'The model provider returned an invalid streamed response.',
       );
     }
-    return new ProviderFailure('PROVIDER_UNAVAILABLE', 'OpenCodex could not be reached.');
+    return new ProviderFailure('PROVIDER_UNAVAILABLE', 'The model provider could not be reached.');
   }
 
   async listModels(signal?: AbortSignal): Promise<readonly ProviderModel[]> {
+    this.requireConfigured();
     const scoped = this.signal(signal);
     try {
       const response = await this.fetcher(this.url('models'), {
@@ -490,7 +742,7 @@ export class OpenCodexResponsesProvider implements ModelProvider {
       } catch {
         throw new ProviderFailure(
           'PROVIDER_PROTOCOL',
-          'OpenCodex returned an unreadable model list.',
+          'The model provider returned an unreadable model list.',
         );
       }
       return modelsFrom(json);
@@ -500,6 +752,7 @@ export class OpenCodexResponsesProvider implements ModelProvider {
   }
 
   async *stream(rawRequest: ResponsesRequest, signal: AbortSignal): AsyncGenerator<ResponsesEvent> {
+    this.requireConfigured();
     const request = validateResponsesRequest(rawRequest);
     const scoped = this.signal(signal);
     let response: Response;
@@ -530,11 +783,13 @@ export class OpenCodexResponsesProvider implements ModelProvider {
       await response.body?.cancel().catch(() => undefined);
       throw new ProviderFailure(
         'PROVIDER_PROTOCOL',
-        'OpenCodex did not start a streamed Responses reply.',
+        'The model provider did not start a streamed Responses reply.',
       );
     }
 
     let completed = false;
+    let promptModerationSeen = false;
+    let responseId: string | undefined;
     let completion: Extract<ResponsesEvent, { type: 'completed' }> | undefined;
     const textDeltas: string[] = [];
     let textCharacters = 0;
@@ -547,7 +802,7 @@ export class OpenCodexResponsesProvider implements ModelProvider {
         } catch {
           throw new ProviderFailure(
             'PROVIDER_PROTOCOL',
-            'OpenCodex sent a malformed stream event.',
+            'The model provider sent a malformed stream event.',
           );
         }
         if (
@@ -557,25 +812,56 @@ export class OpenCodexResponsesProvider implements ModelProvider {
         ) {
           throw new ProviderFailure(
             'PROVIDER_PROTOCOL',
-            'OpenCodex sent an unrecognized stream event.',
+            'The model provider sent an unrecognized stream event.',
           );
         }
         const record = event as Record<string, unknown>;
         const type = record.type;
+        if (this.id !== 'opencodex' && typeof type === 'string' && type.startsWith('codex.')) {
+          throw new ProviderFailure(
+            'PROVIDER_PROTOCOL',
+            'The model provider sent an unsupported stream event.',
+          );
+        }
         if (completed)
-          throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent data after completion.');
+          throw new ProviderFailure(
+            'PROVIDER_PROTOCOL',
+            'The model provider sent data after completion.',
+          );
         if (type === 'response.refusal.delta' || type === 'response.refusal.done')
           refuseProviderReply();
         assertNoProviderRefusal(record);
+        if (typeof type === 'string' && !METADATA_EVENTS.has(type)) {
+          responseId = checkResponseEnvelope(record, request.model, responseId);
+        } else if (type === 'response.metadata') {
+          // The exact prompt-only exception is checked below. Bind its response ID as well.
+          if (record.response_id !== undefined) {
+            if (
+              typeof record.response_id !== 'string' ||
+              record.response_id.length === 0 ||
+              record.response_id.length > 256 ||
+              (responseId !== undefined && responseId !== record.response_id)
+            ) {
+              throw new ProviderFailure(
+                'PROVIDER_PROTOCOL',
+                'The model provider sent inconsistent response metadata.',
+              );
+            }
+            responseId = record.response_id;
+          }
+        }
         if (type === 'response.output_text.delta') {
           if (typeof record.delta !== 'string') {
-            throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent an invalid text event.');
+            throw new ProviderFailure(
+              'PROVIDER_PROTOCOL',
+              'The model provider sent an invalid text event.',
+            );
           }
           textCharacters += record.delta.length;
           if (textCharacters > PROVIDER_TEXT_LIMIT) {
             throw new ProviderFailure(
               'PROVIDER_OUTPUT_LIMIT',
-              'The OpenCodex reply exceeded Clara’s display limit.',
+              'The model reply exceeded Clara’s display limit.',
             );
           }
           // Hold text until the complete stream and its metadata have both been validated. This
@@ -601,26 +887,28 @@ export class OpenCodexResponsesProvider implements ModelProvider {
         } else if (type === 'response.incomplete') {
           throw new ProviderFailure(
             'PROVIDER_INCOMPLETE',
-            'OpenCodex returned an incomplete reply.',
+            'The model provider returned an incomplete reply.',
           );
         } else if (type === 'response.completed') {
           const result = record.response;
           if (typeof result !== 'object' || result === null) {
             throw new ProviderFailure(
               'PROVIDER_PROTOCOL',
-              'OpenCodex completed without a response object.',
+              'The model provider completed without a response object.',
             );
           }
           const completedResponse = result as Record<string, unknown>;
           assertNoProviderRefusal(completedResponse);
-          assertMetadataSupported(completedResponse);
+          // The standard completed Responses object includes the requested model. A different
+          // model is a routing change and remains unsupported.
+          assertMetadataSupported(completedResponse, request.model);
           if (
             completedResponse.status !== 'completed' ||
             !Array.isArray(completedResponse.output)
           ) {
             throw new ProviderFailure(
               'PROVIDER_INCOMPLETE',
-              'OpenCodex did not complete the response.',
+              'The model provider did not complete the response.',
             );
           }
           const id = typeof completedResponse.id === 'string' ? completedResponse.id : undefined;
@@ -634,12 +922,24 @@ export class OpenCodexResponsesProvider implements ModelProvider {
           };
         } else if (typeof type === 'string' && METADATA_EVENTS.has(type)) {
           if (type === 'codex.response.metadata') assertCodexTurnStateSideband(record);
-          else assertMetadataSupported(record);
-        } else if (typeof type === 'string' && INTERIM_EVENTS.has(type)) {
+          else if (this.id === 'opencodex' && assertPromptModeration(record)) {
+            if (promptModerationSeen) {
+              throw new ProviderFailure(
+                'PROVIDER_PROTOCOL',
+                'The model provider repeated moderation metadata.',
+              );
+            }
+            promptModerationSeen = true;
+          } else assertMetadataSupported(record);
+        } else if (
+          typeof type === 'string' &&
+          INTERIM_EVENTS.has(type) &&
+          (this.id === 'opencodex' || !type.startsWith('codex.'))
+        ) {
         } else {
           throw new ProviderFailure(
             'PROVIDER_PROTOCOL',
-            'OpenCodex sent an unsupported stream event.',
+            'The model provider sent an unsupported stream event.',
           );
         }
       }
@@ -648,20 +948,42 @@ export class OpenCodexResponsesProvider implements ModelProvider {
     }
     if (!completed) {
       if (signal.aborted)
-        throw new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
+        throw new ProviderFailure('PROVIDER_CANCELLED', 'The model request was cancelled.');
       if (scoped.timeout.aborted)
         throw new ProviderFailure(
           'PROVIDER_TIMEOUT',
-          'OpenCodex did not answer before the time limit.',
+          'The model provider did not answer before the time limit.',
         );
       throw new ProviderFailure(
         'PROVIDER_INCOMPLETE',
-        'OpenCodex ended before the reply completed.',
+        'The model provider ended before the reply completed.',
       );
     }
     for (const delta of textDeltas) yield { type: 'text_delta', delta };
     if (completion !== undefined) yield completion;
   }
+}
+
+/** Local OpenCodex gateway, independent of the Codex CLI agent adapter. */
+export class OpenCodexResponsesProvider extends ResponsesTransport {
+  constructor(options: OpenCodexOptions = {}) {
+    super(options, 'opencodex');
+  }
+}
+
+/** Official fixed HTTPS endpoint. Keys are supplied only by the server process. */
+export class OpenAIResponsesProvider extends ResponsesTransport {
+  constructor(options: { apiKey?: string; fetch?: typeof fetch; timeoutMs?: number } = {}) {
+    super(options, 'openai', options.apiKey);
+  }
+}
+
+export function openAIFromEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): OpenAIResponsesProvider {
+  return new OpenAIResponsesProvider(
+    env.CLARA_OPENAI_API_KEY === undefined ? {} : { apiKey: env.CLARA_OPENAI_API_KEY },
+  );
 }
 
 export function openCodexFromEnv(

@@ -1,13 +1,16 @@
 /** Shared, credential-free contracts for the optional local model-assistant UI. */
 import { z } from 'zod';
 
+export const assistantProviderSchema = z.enum(['opencodex', 'openai']);
+export type AssistantProviderId = z.infer<typeof assistantProviderSchema>;
+
 export const assistantModelChoiceSchema = z.strictObject({
   id: z.string().min(1).max(200),
   label: z.string().min(1).max(200),
 });
 
 export const assistantStatusSchema = z.strictObject({
-  provider: z.literal('opencodex'),
+  provider: assistantProviderSchema,
   title: z.string().min(1).max(200),
   disclosure: z.string().min(1).max(600),
   available: z.boolean(),
@@ -23,7 +26,7 @@ export const assistantStatusSchema = z.strictObject({
 });
 
 export const assistantDisclosureSchema = z.strictObject({
-  provider: z.literal('opencodex'),
+  provider: assistantProviderSchema,
   provider_title: z.string().min(1).max(200),
   model: z.string().min(1).max(200),
   /** Local, non-secret preference revision used to bind the pre-send acknowledgement. */

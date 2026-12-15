@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "items": [
+    { "id": "root", "title": "Existing workstream", "kind": "workstream", "child_inventory": "unknown", "extension": { "retained": true } }
+  ],
+  "sources": [],
+  "relationships": []
+}

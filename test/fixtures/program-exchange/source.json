@@ -1,0 +1,8 @@
+{
+  "records": [
+    { "id": "child-record", "fields": { "title": "Synthetic child", "kind": "task", "parent": "root-record", "sources": ["source-record"] } },
+    { "id": "edge-record", "fields": { "kind": "depends_on", "from": "child-record", "to": "root-record", "sources": ["source-record"] } },
+    { "id": "root-record", "fields": {} },
+    { "id": "source-record", "fields": { "title": "Synthetic design note", "revision": "r1" } }
+  ]
+}

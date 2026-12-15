@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
-import type { AssistantStatus } from '../../../library/assistant/types.js';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { AssistantProviderId, AssistantStatus } from '../../../library/assistant/types.js';
 import { Button } from '../../components/ui.js';
 import { useClara } from '../../state/context.js';
 import { Section } from './parts.js';
@@ -8,24 +8,30 @@ export function ModelProviderSettings() {
   const clara = useClara();
   const [status, setStatus] = useState<AssistantStatus>();
   const [model, setModel] = useState('');
+  const [provider, setProvider] = useState<AssistantProviderId>('opencodex');
+  const generation = useRef(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
 
-  const load = async (signal?: AbortSignal) => {
+  const load = async (signal?: AbortSignal, requested?: AssistantProviderId) => {
     const read = clara.store.assistantStatus;
     if (read === undefined) return;
     setLoading(true);
     setError(undefined);
+    const current = ++generation.current;
     try {
-      const next = await read(signal);
+      const next = await read(signal, requested);
+      if (current !== generation.current) return;
       setStatus(next);
+      setProvider(next.provider);
       setModel(next.selected_model ?? '');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Clara could not check OpenCodex.');
+      if (current === generation.current && !signal?.aborted)
+        setError(cause instanceof Error ? cause.message : 'Clara could not check the provider.');
     } finally {
-      setLoading(false);
+      if (current === generation.current) setLoading(false);
     }
   };
 
@@ -43,10 +49,11 @@ export function ModelProviderSettings() {
     setError(undefined);
     setNotice(undefined);
     try {
-      const next = await choose(model, status.preference_tag);
+      const next = await choose(model, status.preference_tag, provider);
       setStatus(next);
       setModel(next.selected_model ?? '');
-      setNotice(`Selected ${model} for this machine’s OpenCodex assistant.`);
+      const label = next.provider === 'opencodex' ? 'OpenCodex' : next.title;
+      setNotice(`Selected ${model} for this machine’s ${label} assistant.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Clara could not save this model choice.');
     } finally {
@@ -61,15 +68,45 @@ export function ModelProviderSettings() {
       intro="Choose the model used for explicit Program assistant requests on this machine. This is separate from Routing, which selects a coding agent CLI."
     >
       <p class="settings-note">
-        Clara connects through the local OpenCodex gateway. OpenCodex manages its upstream provider
-        credentials; Clara stores only your model choice in machine-local settings. The selected
-        Program item and question are sent to the gateway when you ask. Direct API providers are not
-        configured in this Clara version.
+        OpenCodex can route requests to its configured upstream provider. Direct OpenAI sends
+        requests over HTTPS and may incur charges. Enable it with CLARA_OPENAI_API_KEY in the Clara
+        server process. Clara stores only the provider and model choice locally. Review the exact
+        context and data-policy notice before asking. API storage settings do not guarantee zero
+        retention.
       </p>
-      {loading ? <p role="status">Checking the local OpenCodex model list…</p> : null}
+      <div class="settings-row">
+        <div class="settings-row-text">
+          <label class="settings-label" for="settings-model-provider-choice">
+            Provider
+          </label>
+          <p class="settings-help">
+            Choosing a provider checks its model list. No Program context is sent.
+          </p>
+        </div>
+        <div class="settings-row-field">
+          <select
+            id="settings-model-provider-choice"
+            class="input input-sm"
+            value={provider}
+            disabled={saving}
+            onChange={(event) => {
+              const next = event.currentTarget.value as AssistantProviderId;
+              setProvider(next);
+              setStatus(undefined);
+              setModel('');
+              setNotice(undefined);
+              void load(undefined, next);
+            }}
+          >
+            <option value="opencodex">OpenCodex local gateway</option>
+            <option value="openai">OpenAI direct API</option>
+          </select>
+        </div>
+      </div>
+      {loading ? <p role="status">Checking the selected provider’s model list…</p> : null}
       {status?.unavailable ? (
         <p role="alert" class="settings-error">
-          {status.unavailable.message} OpenCodex is optional; board and Program views remain
+          {status.unavailable.message} The provider is optional. Board and Program views remain
           available.
         </p>
       ) : null}
@@ -88,7 +125,7 @@ export function ModelProviderSettings() {
         <div class="settings-row">
           <div class="settings-row-text">
             <label class="settings-label" for="settings-model-provider-model">
-              OpenCodex model
+              {status.provider === 'opencodex' ? 'OpenCodex model' : 'OpenAI direct API model'}
             </label>
             <p class="settings-help" id="settings-model-provider-model-help">
               The model is rechecked before each request. If it disappears, Clara sends no Program
@@ -123,7 +160,7 @@ export function ModelProviderSettings() {
                 size="sm"
                 kind="quiet"
                 disabled={loading || saving}
-                onClick={() => void load()}
+                onClick={() => void load(undefined, provider)}
               >
                 Refresh model list
               </Button>
@@ -132,7 +169,7 @@ export function ModelProviderSettings() {
         </div>
       ) : null}
       {status?.available && status.models.length === 0 ? (
-        <p role="status">OpenCodex answered, but did not list an available model.</p>
+        <p role="status">The provider answered, but did not list an available model.</p>
       ) : null}
       {status?.available && status.selected_model === null ? (
         <p role="status">

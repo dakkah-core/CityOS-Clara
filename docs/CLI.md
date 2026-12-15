@@ -1143,6 +1143,7 @@ Starts an agent, read-only, with the idea, the tickets on the board and the acce
 
 | Flag | What it does |
 | --- | --- |
+| `--program-item <text>` | Share one recorded Program item with the explicitly named agent. Person only; requires --agent. |
 | `--update` | Compare the idea with the board and propose what to add, change and archive. |
 | `--agent <text>` | The agent that plans, by name, such as claude. |
 | `--model <text>` | The model it uses, instead of its profile's. |
@@ -2134,6 +2135,7 @@ Starts an agent, read-only, with your question, the idea, the board, and the tic
 
 | Flag | What it does |
 | --- | --- |
+| `--program-item <text>` | Share one recorded Program item with the explicitly named agent. Person only; requires --agent. |
 | `--agent <text>` | The agent that answers, by name, such as claude. |
 | `--model <text>` | The model it uses, instead of its profile's. |
 

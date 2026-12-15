@@ -8,6 +8,7 @@ import {
 } from '../../library/assistant/context.js';
 import type {
   AssistantDisclosure,
+  AssistantProviderId,
   AssistantStatus,
   AssistantStreamEvent,
   ProgramScheduleProposal,
@@ -97,7 +98,7 @@ function disclosureFor(
   question: string,
 ): AssistantDisclosure {
   return {
-    provider: 'opencodex',
+    provider: provider.id,
     provider_title: provider.title,
     model,
     preference_tag: preferenceTag,
@@ -215,12 +216,29 @@ function proposalFromOutput(
 }
 
 export class ProgramAssistantService {
+  private readonly providers: ReadonlyMap<AssistantProviderId, ModelProvider>;
   constructor(
-    readonly provider: ModelProvider,
+    provider: ModelProvider | readonly ModelProvider[],
     private readonly home: string,
-  ) {}
+  ) {
+    const list = Array.isArray(provider) ? provider : [provider as ModelProvider];
+    this.providers = new Map(list.map((entry) => [entry.id, entry]));
+  }
 
-  async status(signal?: AbortSignal): Promise<AssistantStatus> {
+  private providerFor(id: AssistantProviderId): ModelProvider {
+    const provider = this.providers.get(id);
+    if (provider === undefined)
+      throw new ProviderFailure(
+        'PROVIDER_UNAVAILABLE',
+        'That model provider is not configured in this Clara server.',
+      );
+    return provider;
+  }
+
+  async status(
+    signal?: AbortSignal,
+    requestedProvider?: AssistantProviderId,
+  ): Promise<AssistantStatus> {
     let preference: AssistantPreference;
     let preferenceError: { code: string; message: string } | undefined;
     try {
@@ -232,27 +250,30 @@ export class ProgramAssistantService {
         message: 'Clara could not read the local model selection.',
       };
     }
+    const id = requestedProvider ?? preference.provider;
+    const provider = this.providerFor(id);
+    const selectedModel = preference.provider === id ? preference.model : null;
     try {
-      const models = await this.provider.listModels(signal);
+      const models = await provider.listModels(signal);
       return {
-        provider: 'opencodex',
-        title: this.provider.title,
-        disclosure: this.provider.disclosure,
+        provider: id,
+        title: provider.title,
+        disclosure: provider.disclosure,
         available: true,
         models: [...models],
-        selected_model: preference?.model ?? null,
+        selected_model: selectedModel,
         preference_tag: preference?.tag ?? null,
         ...(preferenceError === undefined ? {} : { preference_error: preferenceError }),
       };
     } catch (error) {
       const safe = statusMessage(error);
       return {
-        provider: 'opencodex',
-        title: this.provider.title,
-        disclosure: this.provider.disclosure,
+        provider: id,
+        title: provider.title,
+        disclosure: provider.disclosure,
         available: false,
         models: [],
-        selected_model: preference?.model ?? null,
+        selected_model: selectedModel,
         preference_tag: preference?.tag ?? null,
         ...(preferenceError === undefined ? {} : { preference_error: preferenceError }),
         unavailable: safe,
@@ -264,15 +285,17 @@ export class ProgramAssistantService {
     model: string,
     expectedTag: string | null,
     signal?: AbortSignal,
+    providerId: AssistantProviderId = 'opencodex',
   ): Promise<AssistantStatus> {
-    const models = await this.provider.listModels(signal);
+    const provider = this.providerFor(providerId);
+    const models = await provider.listModels(signal);
     if (!models.some((entry) => entry.id === model)) {
       throw new ProviderFailure(
         'PROVIDER_MODEL_UNAVAILABLE',
-        'That model is not in the current OpenCodex model list. Refresh Settings and choose an available model.',
+        'That model is not in the selected provider’s current model list. Refresh Settings and choose an available model.',
       );
     }
-    await saveAssistantPreference(this.home, model, expectedTag);
+    await saveAssistantPreference(this.home, model, expectedTag, providerId);
     return this.status(signal);
   }
 
@@ -305,6 +328,7 @@ export class ProgramAssistantService {
         'The selected model changed. Refresh availability, review the disclosure and ask again.',
       );
     }
+    const provider = this.providerFor(preference.provider);
     let projection: ProgramProjection;
     try {
       const read = await execute(programProject, caller.session, caller.actor, {});
@@ -334,7 +358,7 @@ export class ProgramAssistantService {
     }
     const sourceCount = programAssistantSources(projection.program, item).length;
     const disclosure = disclosureFor(
-      this.provider,
+      provider,
       preference.model,
       preference.tag,
       projection,
@@ -353,7 +377,7 @@ export class ProgramAssistantService {
         'The local model selection changed. Refresh Settings and review the disclosure again.',
       );
     }
-    const models = await this.provider.listModels(signal);
+    const models = await provider.listModels(signal);
     if (!models.some((entry) => entry.id === currentPreference.model)) {
       throw new ProviderFailure(
         'PROVIDER_MODEL_UNAVAILABLE',
@@ -384,7 +408,7 @@ export class ProgramAssistantService {
     let completion:
       | Extract<import('./provider.js').ResponsesEvent, { type: 'completed' }>
       | undefined;
-    for await (const event of this.provider.stream(request, signal)) {
+    for await (const event of provider.stream(request, signal)) {
       if (completion !== undefined)
         throw new ProviderFailure('PROVIDER_PROTOCOL', 'The model sent data after completion.');
       if (signal.aborted)

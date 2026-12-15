@@ -23,12 +23,16 @@ import { fence } from '../context/fence.js';
 import { planGuideMarkdown } from '../context/plan-guide.js';
 import { readProgramTicketContext } from '../context/program.js';
 import { oneLine } from '../context/render.js';
+import {
+  readSelectedProgramContext,
+  type SelectedProgramContext,
+} from '../context/selected-program.js';
 import { isoSeconds } from '../env.js';
 import { fail } from '../errors.js';
 import { isRaw } from '../format/body.js';
 import { CONFIG_PATH } from '../format/paths.js';
 import type { Board } from '../model/board.js';
-import { normalizeTicketId } from '../model/ids.js';
+import { normalizeTicketId, parseActor } from '../model/ids.js';
 import type { Plan } from '../model/plan.js';
 import { PLAN_SLOT, type PlanRunOutcome, type PlanRunRecord } from '../model/run.js';
 import type { Ticket } from '../model/types.js';
@@ -96,10 +100,18 @@ export interface PlanRunOptions
    * plan from nothing), a split of one ticket, sizes for tickets, or an answer to a question.
    */
   job: PlanJob;
+  /** Explicit person-selected context for plan and ask only. */
+  programItem?: string;
   onNotice?(notice: PlanNotice): void;
 }
 
 export type PlanNotice =
+  | {
+      type: 'program_disclosure';
+      context: Omit<SelectedProgramContext, 'prompt'>;
+      agent: string;
+      model: string | null;
+    }
   | { type: 'started'; run: PlanRunRecord }
   | { type: 'agent'; event: RunEvent }
   | { type: 'finished'; run: PlanRunRecord };
@@ -346,6 +358,18 @@ const PROPOSAL_NOUNS: Record<PlanJob['purpose'], string> = {
  */
 export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
   const { root, home, by, job } = options;
+  if (
+    options.programItem !== undefined &&
+    (parseActor(by).kind !== 'person' ||
+      options.agent === undefined ||
+      (job.purpose !== 'plan' && job.purpose !== 'ask'))
+  ) {
+    throw fail(
+      'PERSON_ONLY',
+      'Sharing a selected Program item requires a person, an explicit agent, and a plan or ask run.',
+      'Choose an agent with --agent and use --program-item only with plan or ask.',
+    );
+  }
   const command = PURPOSE_COMMANDS[job.purpose];
   const verb = PURPOSE_VERBS[job.purpose];
   const noun = PROPOSAL_NOUNS[job.purpose];
@@ -368,7 +392,7 @@ export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
 
   const loaded = await loadBoard(board.storage);
   const idea = (await call(ideaGet, {})).text;
-  if (job.purpose === 'plan' && idea.trim() === '') {
+  if (job.purpose === 'plan' && idea.trim() === '' && options.programItem === undefined) {
     throw fail(
       'INVALID_INPUT',
       'The idea is empty, so there is nothing to plan from.',
@@ -593,18 +617,20 @@ export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
       // Only explicitly linked program items for tickets in this planning job may enter its
       // context. Questions use only the same bounded relevance selection as the ask prompt.
       const contextTickets =
-        split !== undefined
-          ? [split.id]
-          : sizing !== undefined
-            ? sizing.map((ticket) => ticket.id)
-            : refining !== undefined
-              ? refining.map((ticket) => ticket.id)
-              : question !== undefined
-                ? [...new Set(relevantQuestionIds)]
-                : [...tickets]
-                    .sort(byNumber)
-                    .slice(0, TICKETS_SHOWN)
-                    .map((ticket) => ticket.id);
+        options.programItem !== undefined
+          ? []
+          : split !== undefined
+            ? [split.id]
+            : sizing !== undefined
+              ? sizing.map((ticket) => ticket.id)
+              : refining !== undefined
+                ? refining.map((ticket) => ticket.id)
+                : question !== undefined
+                  ? [...new Set(relevantQuestionIds)]
+                  : [...tickets]
+                      .sort(byNumber)
+                      .slice(0, TICKETS_SHOWN)
+                      .map((ticket) => ticket.id);
       const programContext = await readProgramTicketContext(
         board.storage,
         contextTickets,
@@ -620,6 +646,21 @@ export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
       }
       if (programContext.omitted > 0) {
         prompt += `\n\n${programContext.omitted} additional linked program items were omitted from the bounded context.`;
+      }
+      if (options.programItem !== undefined) {
+        const selected = await readSelectedProgramContext(board.storage, options.programItem, {
+          version: loaded.version,
+          key: loaded.config.key,
+          configTag: loaded.tags.get(CONFIG_PATH),
+        });
+        const { prompt: selectedPrompt, ...receipt } = selected;
+        prompt += `\n\n${selectedPrompt}\n\nFor this run, focus the answer or plan on the explicitly selected Program item. Any proposed plan requires the usual human review.`;
+        options.onNotice?.({
+          type: 'program_disclosure',
+          context: receipt,
+          agent: name,
+          model: record.model,
+        });
       }
       // The purpose reaches the server the agent starts, so a run that answers is offered no
       // tool that proposes, whatever the agent's own controls allow.

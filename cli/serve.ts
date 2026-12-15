@@ -27,7 +27,7 @@ import { claraHome } from '../library/node/home.js';
 import { brainPull } from '../library/ops/brain.js';
 import { execute } from '../library/ops/engine.js';
 import type { AppOptions } from '../server/app.js';
-import { openCodexFromEnv } from '../server/assistant/open-codex.js';
+import { openAIFromEnv, openCodexFromEnv } from '../server/assistant/open-codex.js';
 import { ProgramAssistantService } from '../server/assistant/service.js';
 import { findWebBuild, loadAssets, type RunningServer, startServer } from '../server/index.js';
 import { markProject } from './cache.js';
@@ -252,7 +252,7 @@ async function serveBoard(
     ...(projects !== undefined && { projects }),
     folder: context.place.dir,
     assistant: new ProgramAssistantService(
-      openCodexFromEnv(context.io.env),
+      [openCodexFromEnv(context.io.env), openAIFromEnv(context.io.env)],
       claraHome(context.io.env),
     ),
     onBug: (error) =>

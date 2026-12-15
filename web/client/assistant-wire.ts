@@ -69,7 +69,7 @@ function assistantStatus(value: unknown): value is AssistantStatus {
       ],
       ['unavailable', 'preference_error'],
     ) ||
-    value.provider !== 'opencodex' ||
+    (value.provider !== 'opencodex' && value.provider !== 'openai') ||
     !text(value.title, 1, 200) ||
     !text(value.disclosure, 1, 600) ||
     typeof value.available !== 'boolean' ||
@@ -115,7 +115,7 @@ function disclosure(value: unknown): boolean {
       'data_categories',
       'excluded_categories',
     ]) ||
-    value.provider !== 'opencodex' ||
+    (value.provider !== 'opencodex' && value.provider !== 'openai') ||
     !text(value.provider_title, 1, 200) ||
     !text(value.model, 1, 200) ||
     !nullableText(value.preference_tag, 128) ||

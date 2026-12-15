@@ -4,14 +4,18 @@ import { constants, type Stats } from 'node:fs';
 import { type FileHandle, lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { z } from 'zod';
+import {
+  type AssistantProviderId,
+  assistantProviderSchema,
+} from '../../library/assistant/types.js';
 
 const LIMIT = 16_384;
 const preferenceSchema = z
-  .object({ v: z.literal(1), provider: z.literal('opencodex'), model: z.string().min(1).max(200) })
+  .object({ v: z.literal(1), provider: assistantProviderSchema, model: z.string().min(1).max(200) })
   .strict();
 
 export interface AssistantPreference {
-  provider: 'opencodex';
+  provider: AssistantProviderId;
   model: string | null;
   tag: string | null;
 }
@@ -168,7 +172,10 @@ export async function saveAssistantPreference(
   home: string,
   model: string,
   expectedTag: string | null,
+  provider: AssistantProviderId = 'opencodex',
 ): Promise<AssistantPreference> {
+  if (!assistantProviderSchema.safeParse(provider).success)
+    throw new Error('Choose a supported provider.');
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused
   if (model.length < 1 || model.length > 200 || /[\u0000-\u0020\u007f]/u.test(model)) {
     throw new Error('Choose one of the available OpenCodex models.');
@@ -179,7 +186,7 @@ export async function saveAssistantPreference(
   const current = await readAt(safeLocation.file);
   if (current.tag !== expectedTag)
     throw new Error('The local model preference changed; reload Settings.');
-  const document = `${JSON.stringify({ v: 1, provider: 'opencodex', model }, null, 2)}\n`;
+  const document = `${JSON.stringify({ v: 1, provider, model }, null, 2)}\n`;
   if (Buffer.byteLength(document, 'utf8') > LIMIT)
     throw new Error('Local model preference is too large.');
   const temp = join(safeLocation.directory, `model-provider.${randomUUID()}.tmp`);
