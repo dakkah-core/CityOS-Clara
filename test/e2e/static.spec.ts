@@ -94,6 +94,10 @@ test('a stranger reads the exported board, and nothing on it changes it', async 
     );
     await expect(page).toHaveTitle(/· Clara$/u);
     await expect(card(page, 'PAY-3')).toBeVisible();
+    await expect(
+      page.getByText(/Inline Program membership is not included in this static view/),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Show Program membership' })).toHaveCount(0);
 
     // Nothing here adds, edits, drags or claims.
     await expect(page.getByRole('button', { name: /^Add/u })).toHaveCount(0);

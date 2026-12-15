@@ -15,6 +15,11 @@
     "library/storage/fs",
     "library/git",
     "library/conductor",
+    // Isolated exchange/identity candidates use Node SHA-256; they are not in the portable API.
+    "library/program/exchange-json.ts",
+    "library/program/exchange-candidate.ts",
+    "library/program/board-identity-candidate.ts",
+    "library/program/selected-board-candidate.ts",
     "library/doctor/node",
     "library/node.ts",
     "library/node"

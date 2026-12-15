@@ -72,7 +72,12 @@ export function programAssistantModelContext(program: Program, item: ProgramItem
 export function programAssistantSourceCategories(
   sources: readonly ProgramAssistantSourceMetadata[],
 ): string[] {
-  return sources.map((source) => `Source metadata sent: ${JSON.stringify(source)}.`);
+  return sources.map((source) => `Source metadata sent: ${visible(JSON.stringify(source))}.`);
+}
+
+/** The same visible JSON is reviewed in Clara and placed inside the untrusted prompt fence. */
+export function serializeProgramAssistantContext(program: Program, item: ProgramItem): string {
+  return visible(JSON.stringify(programAssistantModelContext(program, item)));
 }
 
 export function programAssistantDisclosureCategories(
@@ -85,7 +90,7 @@ export function programAssistantDisclosureCategories(
     ...(item.ticket_id == null
       ? []
       : [
-          `The item’s recorded ticket reference ${item.ticket_id}; it is not resolved ticket data.`,
+          `The item’s recorded ticket reference ${visible(item.ticket_id)}; it is not resolved ticket data.`,
         ]),
     ...programAssistantSourceCategories(programAssistantSources(program, item)),
     `${PROGRAM_ASSISTANT_QUESTION_CATEGORY} ${JSON.stringify(safeProgramAssistantQuestion(question))}`,

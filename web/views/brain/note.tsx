@@ -23,6 +23,7 @@ import { isAgent, plural } from '../../lib/format.js';
 import { MOD_KEY } from '../../lib/platform.js';
 import { canChange, useClara } from '../../state/context.js';
 import { isRefusal } from '../../state/store.js';
+import { CurrentTicketMembership } from '../program/membership.js';
 import { GraphCanvas } from './canvas.js';
 import {
   type BrainGraph,
@@ -425,6 +426,9 @@ export function NotePane({
           </>
         ) : null}
       </div>
+      {ticket !== undefined && clara.store.byId.value.has(ticket) && draft === undefined ? (
+        <CurrentTicketMembership key={ticket} id={ticket} />
+      ) : null}
       {managing === 'rename' && read !== undefined ? (
         <RenameNoteDialog
           path={path}

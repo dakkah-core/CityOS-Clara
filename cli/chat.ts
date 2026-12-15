@@ -26,6 +26,7 @@ import {
   worktreeFolder,
 } from '../library/conductor/worktree.js';
 import { agreementMarkdown } from '../library/context/agreement.js';
+import { currentProgramTicketContext, programContextUpdate } from '../library/context/program.js';
 import { contextMarkdown } from '../library/context/render.js';
 import { sinceLastTime } from '../library/context/since.js';
 import { isoSeconds } from '../library/env.js';
@@ -563,6 +564,12 @@ export async function runChat(context: Context, input: Record<string, unknown>):
           last.actor,
         )
       : undefined;
+  const resumedPrompt = resumes
+    ? [
+        ...(since === undefined ? [] : [since]),
+        programContextUpdate(await currentProgramTicketContext(session.storage, [ticket.id])),
+      ].join('\n\n')
+    : undefined;
   const chatEnv = { CLARA_ACTOR: actor, CLARA_TICKET: ticket.id, CLARA_SESSION: chat };
   const args = claude
     ? claudeArgs({
@@ -574,14 +581,14 @@ export async function runChat(context: Context, input: Record<string, unknown>):
         mcp,
         isolated,
         ...(pack !== undefined && { prompt: chatPrompt(pack, onBranch) }),
-        ...(since !== undefined && { prompt: since }),
+        ...(resumedPrompt !== undefined && { prompt: resumedPrompt }),
       })
     : otherChatArgs({
         agent: agent as Exclude<ChatAgent, 'claude'>,
         model,
         effort,
         rules,
-        prompt: pack === undefined ? undefined : chatPrompt(pack, onBranch),
+        prompt: pack === undefined ? resumedPrompt : chatPrompt(pack, onBranch),
         ...(resumable && { session: claudeSession }),
         mcp: { command: me.command, args: [...me.args, 'mcp'], env: chatEnv },
         writable: onBranch === undefined ? [] : (commitFolders(cwd, onBranch) ?? []),

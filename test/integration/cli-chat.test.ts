@@ -222,8 +222,12 @@ describe('clara start at a terminal', { timeout: 60_000 }, () => {
     const id = flag(first, '--session-id');
     expect(flag(second, '--resume')).toBe(id);
     expect(flag(second, '--session-id')).toBeUndefined();
-    // Claude Code has the conversation already: no first message again.
-    expect(second.args).not.toContain('--');
+    // Resume sends only the current Program observation, not the initial ticket pack.
+    const update = second.args.at(-1) as string;
+    expect(second.args.at(-2)).toBe('--');
+    expect(update).toContain('This observation supersedes all earlier Program context');
+    expect(update).toContain('No linked Program records were observed');
+    expect(update).not.toContain("Let's work on APP-1.");
     expect(flag(third, '--session-id')).toMatch(UUID);
     expect(flag(third, '--session-id')).not.toBe(id);
     expect(second.cwd).toBe(first.cwd);
@@ -575,9 +579,12 @@ describe('clara start --agent at a terminal (D-169)', { timeout: 60_000 }, () =>
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(id).not.toBe(flag(claude as ChatSpawn, '--session-id'));
     expect(flag(opened as ChatSpawn, '-i')).toContain("Let's work on APP-1.");
-    // Carried on: the same session, and no first message, since the session has it already.
+    // Carried on: the same session, with a scoped refresh instead of the initial ticket pack.
     expect(flag(carried as ChatSpawn, '--session-id')).toBe(id);
-    expect(carried?.args).not.toContain('-i');
+    expect(flag(carried as ChatSpawn, '-i')).toContain(
+      'This observation supersedes all earlier Program context',
+    );
+    expect(flag(carried as ChatSpawn, '-i')).not.toContain("Let's work on APP-1.");
     expect(flag(fresh as ChatSpawn, '--session-id')).not.toBe(id);
     expect(flag(fresh as ChatSpawn, '-i')).toContain("Let's work on APP-1.");
     expect((await chats(b)).chats.filter((chat) => chat.agent === 'copilot')).toHaveLength(3);

@@ -54,6 +54,8 @@ const syntheticTicketSourceReceipt = `sha256:${'a'.repeat(64)}`;
 
 function ticketDetailBatch(ids: readonly string[], receipt = syntheticTicketSourceReceipt) {
   return {
+    board_key: 'PAY',
+    board_version: 'v1',
     ticket_source_receipt: receipt,
     entries: ids.map((ticket_id) => ({ ticket_id, value: { ticket: { id: ticket_id } } })),
   };
@@ -283,12 +285,19 @@ describe('the static board', () => {
     const ids = ['PAY-1', 'PAY-2'];
     const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
       if (name === 'board.get')
-        return { tickets: ids.map((id) => ({ id, type: 'task' })), sprints: [] };
+        return {
+          version: 'v1',
+          config: { key: 'PAY' },
+          tickets: ids.map((id) => ({ id, type: 'task' })),
+          sprints: [],
+        };
       if (name === 'ticket.list') return { tickets: ids.map((id) => ({ id })) };
       if (name === 'ticket.get_many') {
         const requested = input.ticket_ids as string[];
         calls.push(requested);
         return {
+          board_key: 'PAY',
+          board_version: 'v1',
           ticket_source_receipt: syntheticTicketSourceReceipt,
           entries: requested.map((ticket_id) =>
             requested.length > 1
@@ -341,12 +350,19 @@ describe('the static board', () => {
     const ids = ['PAY-1', 'PAY-2'];
     const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
       if (name === 'board.get')
-        return { tickets: ids.map((id) => ({ id, type: 'task' })), sprints: [] };
+        return {
+          version: 'v1',
+          config: { key: 'PAY' },
+          tickets: ids.map((id) => ({ id, type: 'task' })),
+          sprints: [],
+        };
       if (name === 'ticket.list') return { tickets: ids.map((id) => ({ id })) };
       if (name === 'ticket.get_many') {
         const requested = input.ticket_ids as string[];
         const receipt = requested[0] === 'PAY-2' ? 'sha256:changed' : syntheticTicketSourceReceipt;
         return {
+          board_key: 'PAY',
+          board_version: 'v1',
           ticket_source_receipt: receipt,
           entries: requested.map((ticket_id) =>
             requested.length > 1
@@ -444,10 +460,66 @@ describe('the static board', () => {
     );
   });
 
+  it('rejects ticket and Program batches newer than the initial board projection', async () => {
+    const ids = ['PAY-1'];
+    const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
+      if (name === 'board.get')
+        return {
+          version: 'v1',
+          config: { key: 'PAY' },
+          tickets: [{ id: 'PAY-1', type: 'task' }],
+          sprints: [],
+        };
+      if (name === 'ticket.list') return { tickets: ids.map((id) => ({ id })) };
+      if (name === 'ticket.get_many')
+        return {
+          board_key: 'PAY',
+          board_version: 'v2',
+          ticket_source_receipt: 'sha256:new-board-receipt',
+          entries: ids.map((ticket_id) => ({ ticket_id, value: { ticket: { id: ticket_id } } })),
+        };
+      if (name === 'program.links_for_tickets')
+        return {
+          board_key: 'PAY',
+          board_version: 'v2',
+          config_file_tag: 'config-v2',
+          ticket_source_receipt: 'sha256:new-board-receipt',
+          portfolio_file_tag: 'portfolio-v2',
+          observed_at: '2026-12-15T00:00:00Z',
+          entries: (input.ticket_ids as string[]).map((ticket_id) => ({
+            ticket_id,
+            answer: { kind: 'value', value: { ticket_id, exists: true } },
+          })),
+        };
+      if (name === 'knowledge.list') return { notes: [] };
+      if (name === 'knowledge.pages') return { pages: [] };
+      return {};
+    };
+
+    const snapshot = await takeSnapshot(ask, {
+      at: '2026-12-15T00:00:00Z',
+      clara: 'test',
+      events: [],
+    });
+
+    expect(snapshot.answers[answerKey('ticket.get', { id: 'PAY-1' })]).toMatchObject({
+      error: { code: 'CONFLICT' },
+    });
+    expect(snapshot.answers[answerKey('program.links_for_ticket', { id: 'PAY-1' })]).toMatchObject({
+      error: { code: 'CONFLICT' },
+    });
+  });
+
   it('marks Program answers explicitly when their aggregate snapshot budget is exceeded', async () => {
     const programCalls: string[][] = [];
     const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
-      if (name === 'board.get') return { tickets: [{ id: 'PAY-1', type: 'task' }], sprints: [] };
+      if (name === 'board.get')
+        return {
+          version: 'v1',
+          config: { key: 'PAY' },
+          tickets: [{ id: 'PAY-1', type: 'task' }],
+          sprints: [],
+        };
       if (name === 'ticket.list') return { tickets: [{ id: 'PAY-1' }, { id: 'PAY-2' }] };
       if (name === 'ticket.get_many') return ticketDetailBatch(input.ticket_ids as string[]);
       if (name === 'program.links_for_tickets') {
@@ -495,7 +567,8 @@ describe('the static board', () => {
     const tickets = Array.from({ length: 8_000 }, (_, index) => ({ id: `PAY-${index + 1}` }));
     let batchCalls = 0;
     const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
-      if (name === 'board.get') return { tickets: [], sprints: [] };
+      if (name === 'board.get')
+        return { version: 'v1', config: { key: 'PAY' }, tickets: [], sprints: [] };
       if (name === 'ticket.list') return { tickets };
       if (name === 'ticket.get_many') return ticketDetailBatch(input.ticket_ids as string[]);
       if (name === 'program.links_for_tickets') {
@@ -550,7 +623,13 @@ describe('the static board', () => {
   it('refuses to combine successful Program answers observed in different batch revisions', async () => {
     const batchSizes: number[] = [];
     const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
-      if (name === 'board.get') return { tickets: [{ id: 'PAY-1', type: 'task' }], sprints: [] };
+      if (name === 'board.get')
+        return {
+          version: 'v1',
+          config: { key: 'PAY' },
+          tickets: [{ id: 'PAY-1', type: 'task' }],
+          sprints: [],
+        };
       if (name === 'ticket.list') {
         return { tickets: Array.from({ length: 201 }, (_, index) => ({ id: `PAY-${index + 1}` })) };
       }

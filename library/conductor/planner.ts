@@ -549,6 +549,7 @@ export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
       const notes = (await call(knowledgeList, { status: 'accepted' })).notes;
       const tickets = [...loaded.tickets.values()];
       let prompt: string;
+      let relevantQuestionIds: string[] = [];
       if (split !== undefined) {
         const children = tickets.filter((ticket) =>
           split.type === 'epic' ? ticket.epic === split.id : ticket.parent === split.id,
@@ -564,6 +565,7 @@ export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
         prompt = refinePrompt({ tickets: refining, shaped, idea });
       } else if (question !== undefined) {
         const relevant = relevantToQuestion(question, loaded.config.key, tickets, notes);
+        relevantQuestionIds = relevant.tickets.map((ticket) => ticket.id);
         const read: AskNote[] = [];
         for (const note of relevant.notes) {
           const found = notes.find((each) => each.path === note.path);
@@ -589,7 +591,7 @@ export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
         });
       }
       // Only explicitly linked program items for tickets in this planning job may enter its
-      // context. Questions have their own relevance/budget selection and do not take this path.
+      // context. Questions use only the same bounded relevance selection as the ask prompt.
       const contextTickets =
         split !== undefined
           ? [split.id]
@@ -598,7 +600,7 @@ export async function planRun(options: PlanRunOptions): Promise<PlanRunResult> {
             : refining !== undefined
               ? refining.map((ticket) => ticket.id)
               : question !== undefined
-                ? []
+                ? [...new Set(relevantQuestionIds)]
                 : [...tickets]
                     .sort(byNumber)
                     .slice(0, TICKETS_SHOWN)

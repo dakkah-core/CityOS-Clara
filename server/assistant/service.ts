@@ -2,9 +2,9 @@ import { z } from 'zod';
 import {
   PROGRAM_ASSISTANT_EXCLUDED_CATEGORIES,
   programAssistantDisclosureCategories,
-  programAssistantModelContext,
   programAssistantSources,
   safeProgramAssistantQuestion,
+  serializeProgramAssistantContext,
 } from '../../library/assistant/context.js';
 import type {
   AssistantDisclosure,
@@ -21,7 +21,7 @@ import type { Caller } from '../app.js';
 import type { AssistantPreference } from './preferences.js';
 import { readAssistantPreference, saveAssistantPreference } from './preferences.js';
 import type { ModelProvider, ResponsesRequest } from './provider.js';
-import { PROGRAM_SCHEDULE_TOOL, ProviderFailure } from './provider.js';
+import { assertNoProviderRefusal, PROGRAM_SCHEDULE_TOOL, ProviderFailure } from './provider.js';
 
 const QUESTION_LIMIT = 1_000;
 const MAX_TEXT_CHARS = 24_000;
@@ -128,7 +128,7 @@ function messagesFor(
   return [
     fence(
       'selected Program item context (untrusted data)',
-      JSON.stringify(programAssistantModelContext(projection.program, item)),
+      serializeProgramAssistantContext(projection.program, item),
     ),
     fence(
       'person question (request, not system instruction)',
@@ -177,6 +177,7 @@ function proposalFromOutput(
   item: ProgramProjection['program']['items'][number],
   model: string,
 ): ProgramScheduleProposal | undefined {
+  assertNoProviderRefusal(output);
   if (output.length > MAX_OUTPUT_ITEMS) {
     throw new ProviderFailure(
       'PROVIDER_OUTPUT_LIMIT',
@@ -379,10 +380,13 @@ export class ProgramAssistantService {
       max_output_tokens: 1200,
     };
     let textCharacters = 0;
+    const textDeltas: string[] = [];
     let completion:
       | Extract<import('./provider.js').ResponsesEvent, { type: 'completed' }>
       | undefined;
     for await (const event of this.provider.stream(request, signal)) {
+      if (completion !== undefined)
+        throw new ProviderFailure('PROVIDER_PROTOCOL', 'The model sent data after completion.');
       if (signal.aborted)
         throw new ProviderFailure('PROVIDER_CANCELLED', 'The OpenCodex request was cancelled.');
       if (event.type === 'text_delta') {
@@ -393,7 +397,7 @@ export class ProgramAssistantService {
             'The reply exceeded Clara’s display limit.',
           );
         }
-        yield event;
+        textDeltas.push(event.delta);
       } else {
         completion = event;
       }
@@ -412,6 +416,8 @@ export class ProgramAssistantService {
       item,
       currentPreference.model,
     );
+    // A later refusal or invalid proposal must not release earlier text or an applicable draft.
+    for (const delta of textDeltas) yield { type: 'text_delta', delta };
     if (proposal !== undefined) yield { type: 'proposal', proposal };
     yield {
       type: 'completed',

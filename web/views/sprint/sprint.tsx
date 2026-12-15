@@ -18,6 +18,12 @@ import { actorName, dateSpan, plural, shortDate, statusLabel } from '../../lib/f
 import { type Clara, canChange, useClara } from '../../state/context.js';
 import { formatRoute } from '../../state/router.js';
 import { isRefusal } from '../../state/store.js';
+import {
+  MembershipBadge,
+  MembershipControls,
+  MembershipScope,
+  useProgramMembership,
+} from '../program/membership.js';
 import { useReading } from '../reading.js';
 import { InlineInput } from '../ticket/inline.js';
 import {
@@ -115,6 +121,11 @@ function SprintPage({ sprint, sprints }: { sprint: Sprint; sprints: readonly Spr
   const version = store.board.value?.version ?? '';
   const today = new Date(store.clock.value).toISOString().slice(0, 10);
   const cards = sprintCards(store.cards.value, sprint.id);
+  const membership = useProgramMembership(
+    clara,
+    cards.map((card) => card.id),
+  );
+  const visibleCards = cards.filter((card) => membership.includes(card.id));
   const tally = tallyOf(cards);
   const active = sprints.find((other) => other.status === 'active');
   const reading = useReading<{ days: SprintDay[] }>(
@@ -283,49 +294,53 @@ function SprintPage({ sprint, sprints }: { sprint: Sprint; sprints: readonly Spr
         <h3 class="report-heading" id="sprint-tickets">
           Tickets <span class="report-count">{cards.length}</span>
         </h3>
-        {cards.length === 0 ? (
-          <p class="report-empty">
-            {sprint.status === 'closed'
-              ? 'No finished work stayed in this sprint. '
-              : 'No tickets in this sprint yet. '}
-            {sprint.status === 'closed' || !changes ? null : (
-              <a href={formatRoute({ view: 'backlog', params: {} })}>Plan it in the backlog</a>
-            )}
-          </p>
-        ) : (
-          <ul class="sprint-list">
-            {cards.map((card) => (
-              <li key={card.id}>
-                <button
-                  type="button"
-                  class="sprint-ticket"
-                  onClick={() => clara.router.openTicket(card.id)}
-                >
-                  <StatusIcon status={card.status} size={14} />
-                  <Hidden>{statusLabel(card.status)}: </Hidden>
-                  <span class="sprint-ticket-id">{card.id}</span>
-                  <span class="sprint-ticket-title">{card.title}</span>
-                  <span class="sprint-ticket-points">
-                    {card.points === undefined ? null : (
-                      <>
-                        {card.points}
-                        <Hidden> points</Hidden>
-                      </>
-                    )}
-                  </span>
-                  <span class="sprint-ticket-holder">
-                    {card.assignee === undefined ? null : (
-                      <>
-                        <Mark actor={card.assignee} size="sm" />
-                        <Hidden>, held by {actorName(card.assignee)}</Hidden>
-                      </>
-                    )}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        <MembershipControls value={membership} />
+        <MembershipScope value={membership}>
+          {cards.length === 0 ? (
+            <p class="report-empty">
+              {sprint.status === 'closed'
+                ? 'No finished work stayed in this sprint. '
+                : 'No tickets in this sprint yet. '}
+              {sprint.status === 'closed' || !changes ? null : (
+                <a href={formatRoute({ view: 'backlog', params: {} })}>Plan it in the backlog</a>
+              )}
+            </p>
+          ) : (
+            <ul class="sprint-list">
+              {visibleCards.map((card) => (
+                <li key={card.id}>
+                  <button
+                    type="button"
+                    class="sprint-ticket"
+                    onClick={() => clara.router.openTicket(card.id)}
+                  >
+                    <StatusIcon status={card.status} size={14} />
+                    <Hidden>{statusLabel(card.status)}: </Hidden>
+                    <span class="sprint-ticket-id">{card.id}</span>
+                    <span class="sprint-ticket-title">{card.title}</span>
+                    <MembershipBadge id={card.id} />
+                    <span class="sprint-ticket-points">
+                      {card.points === undefined ? null : (
+                        <>
+                          {card.points}
+                          <Hidden> points</Hidden>
+                        </>
+                      )}
+                    </span>
+                    <span class="sprint-ticket-holder">
+                      {card.assignee === undefined ? null : (
+                        <>
+                          <Mark actor={card.assignee} size="sm" />
+                          <Hidden>, held by {actorName(card.assignee)}</Hidden>
+                        </>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </MembershipScope>
       </section>
 
       {sprint.body.trim() === '' ? null : (

@@ -34,6 +34,12 @@ import type { Choice } from '../../state/ui.js';
 import { pressCard } from '../board/drag.js';
 import { useFilter } from '../filter.js';
 import {
+  MembershipBadge,
+  MembershipControls,
+  MembershipScope,
+  useProgramMembership,
+} from '../program/membership.js';
+import {
   type BulkField,
   bulkSteps,
   carry,
@@ -258,6 +264,10 @@ export function BacklogView() {
   const query = (router.route.value.params.q ?? '').trim();
   const filter = useFilter(clara, query, board?.version);
   const all = store.cards.value;
+  const membership = useProgramMembership(
+    clara,
+    all.map((card) => card.id),
+  );
   const sprints = board?.sprints ?? [];
 
   const root = useRef<HTMLDivElement>(null);
@@ -275,7 +285,21 @@ export function BacklogView() {
   const [adding, setAdding] = useState<string>();
   const [heard, setHeard] = useState('');
 
-  const groups = useMemo(() => groupsOf(all, sprints, filter.ids), [all, sprints, filter.ids]);
+  const groups = useMemo(() => {
+    const ids =
+      membership.active && membership.filter !== 'all'
+        ? new Set(
+            all
+              .filter(
+                (card) =>
+                  (filter.ids === undefined || filter.ids.has(card.id)) &&
+                  membership.includes(card.id),
+              )
+              .map((card) => card.id),
+          )
+        : filter.ids;
+    return groupsOf(all, sprints, ids);
+  }, [all, sprints, filter.ids, membership]);
   const shown = useMemo(
     () => (carried === undefined ? groups : placeCarried(groups, carried.id, carried.spot)),
     [groups, carried],
@@ -560,86 +584,89 @@ export function BacklogView() {
   const after = over !== undefined && before === undefined ? others.at(-1)?.id : undefined;
 
   return (
-    <div ref={root} class={classes.join(' ')}>
-      <div class="backlog-bar">
-        <p class="board-count">
-          {filter.ids === undefined
-            ? `${plural(total, 'ticket')} to do`
-            : `${plural(total, 'ticket')} of ${unfiltered} match`}
-        </p>
-        {filter.refusal === undefined ? null : (
-          <p class="board-notice" role="alert">
-            The filter cannot be read: {filter.refusal.message} {filter.refusal.hint} Every ticket
-            is shown.
+    <MembershipScope value={membership}>
+      <div ref={root} class={classes.join(' ')}>
+        <div class="backlog-bar">
+          <MembershipControls value={membership} />
+          <p class="board-count">
+            {filter.ids === undefined
+              ? `${plural(total, 'ticket')} to do`
+              : `${plural(total, 'ticket')} of ${unfiltered} match`}
           </p>
-        )}
-        {changes ? (
-          <Button size="sm" icon={<PlusIcon size={14} />} class="backlog-new" onClick={addSprint}>
-            Add a sprint
-          </Button>
-        ) : null}
-      </div>
-      {chosen.length === 0 ? null : (
-        <section class="backlog-bulk" aria-label="Edit the chosen tickets">
-          <p class="backlog-bulk-count">{plural(chosen.length, 'ticket')} chosen</p>
-          {BULK_PICKERS.map((picker) => (
-            <Button
-              key={picker.field}
-              size="sm"
-              onClick={() => {
-                ui.picker.value = {
-                  title: picker.title,
-                  placeholder: picker.placeholder,
-                  choices: bulkChoices(clara, picker.field, chosen, sprints),
-                };
-              }}
-            >
-              {picker.label}
+          {filter.refusal === undefined ? null : (
+            <p class="board-notice" role="alert">
+              The filter cannot be read: {filter.refusal.message} {filter.refusal.hint} Every ticket
+              is shown.
+            </p>
+          )}
+          {changes ? (
+            <Button size="sm" icon={<PlusIcon size={14} />} class="backlog-new" onClick={addSprint}>
+              Add a sprint
             </Button>
-          ))}
-          <Button size="sm" kind="quiet" onClick={() => setSelected(new Set())}>
-            Clear the choice
-          </Button>
-        </section>
-      )}
-      <div ref={scroller} class="backlog-scroll">
-        <div ref={rows} class="backlog-rows" style={{ height: `${layout.height}px` }}>
-          {drawn.map((item) => (
-            <Line
-              key={item.key}
-              item={item}
-              folded={folded.has(item.group.key)}
-              onFold={() => {
-                const next = new Set(folded);
-                if (next.has(item.group.key)) next.delete(item.group.key);
-                else next.add(item.group.key);
-                setFolded(next);
-              }}
-              target={over !== undefined && over.group === item.group.value}
-              adding={adding === item.group.key}
-              onAdding={(open) => setAdding(open ? item.group.key : undefined)}
-              row={
-                item.kind === 'row'
-                  ? {
-                      tabbable: item.card.id === focusedShown,
-                      lifted: item.card.id === dragging || item.card.id === carried?.id,
-                      chosen: selected.has(item.card.id),
-                      ...(item.card.id === before ? { drop: 'before' as const } : {}),
-                      ...(item.card.id === after ? { drop: 'after' as const } : {}),
-                      onKey: onRowKey,
-                      onPointer: onRowPointer,
-                      onChoose: changes ? toggle : undefined,
-                    }
-                  : undefined
-              }
-            />
-          ))}
+          ) : null}
+        </div>
+        {chosen.length === 0 ? null : (
+          <section class="backlog-bulk" aria-label="Edit the chosen tickets">
+            <p class="backlog-bulk-count">{plural(chosen.length, 'ticket')} chosen</p>
+            {BULK_PICKERS.map((picker) => (
+              <Button
+                key={picker.field}
+                size="sm"
+                onClick={() => {
+                  ui.picker.value = {
+                    title: picker.title,
+                    placeholder: picker.placeholder,
+                    choices: bulkChoices(clara, picker.field, chosen, sprints),
+                  };
+                }}
+              >
+                {picker.label}
+              </Button>
+            ))}
+            <Button size="sm" kind="quiet" onClick={() => setSelected(new Set())}>
+              Clear the choice
+            </Button>
+          </section>
+        )}
+        <div ref={scroller} class="backlog-scroll">
+          <div ref={rows} class="backlog-rows" style={{ height: `${layout.height}px` }}>
+            {drawn.map((item) => (
+              <Line
+                key={item.key}
+                item={item}
+                folded={folded.has(item.group.key)}
+                onFold={() => {
+                  const next = new Set(folded);
+                  if (next.has(item.group.key)) next.delete(item.group.key);
+                  else next.add(item.group.key);
+                  setFolded(next);
+                }}
+                target={over !== undefined && over.group === item.group.value}
+                adding={adding === item.group.key}
+                onAdding={(open) => setAdding(open ? item.group.key : undefined)}
+                row={
+                  item.kind === 'row'
+                    ? {
+                        tabbable: item.card.id === focusedShown,
+                        lifted: item.card.id === dragging || item.card.id === carried?.id,
+                        chosen: selected.has(item.card.id),
+                        ...(item.card.id === before ? { drop: 'before' as const } : {}),
+                        ...(item.card.id === after ? { drop: 'after' as const } : {}),
+                        onKey: onRowKey,
+                        onPointer: onRowPointer,
+                        onChoose: changes ? toggle : undefined,
+                      }
+                    : undefined
+                }
+              />
+            ))}
+          </div>
+        </div>
+        <div class="visually-hidden" aria-live="assertive" aria-atomic="true">
+          {heard}
         </div>
       </div>
-      <div class="visually-hidden" aria-live="assertive" aria-atomic="true">
-        {heard}
-      </div>
-    </div>
+    </MembershipScope>
   );
 }
 
@@ -806,6 +833,7 @@ function Row({
         <span class="backlog-name">{card.title}</span>
         <span class="backlog-meta" id={`${card.id}-row`}>
           <Hidden>{statusLabel(card.status)}. </Hidden>
+          <MembershipBadge id={card.id} />
           {labels.map((label) => (
             <Chip key={label}>{label}</Chip>
           ))}

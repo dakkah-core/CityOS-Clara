@@ -324,6 +324,7 @@ export {
 export { syncApply } from './ops/sync.js';
 export type { TemplateOut } from './ops/templates.js';
 export { templateList } from './ops/templates.js';
+export { ticketEditGuarded } from './ops/ticket-guarded.js';
 export {
   ticketArchive,
   ticketAssign,

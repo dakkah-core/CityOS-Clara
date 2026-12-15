@@ -8,7 +8,7 @@ assignee: qahtani1979
 labels: [program-tracker, performance, static-export]
 rank: i0jt
 created: 2026-12-15T03:39:13Z
-updated: 2026-12-15T05:09:08Z
+updated: 2026-12-15T06:11:37Z
 started: 2026-12-15T03:41:50Z
 ---
 
@@ -25,4 +25,4 @@ Add a bounded person-only selected-board multi-ticket detail read for static exp
 
 ## Handoff
 
-Implemented and verified ticket.get_many plus shared ticket-source receipt and static-export byte-bounded splitting; criteria 1-5 are met. Criterion 6 remains open because proposed p95 budgets are unaccepted, current totals exceed them, and remote-adapter performance is unmeasured.
+Scoped batch and export checks pass. Shared CLI-style cache measured p95 454 ms at 100 tickets and 1882 ms at 400 on synthetic local disk; uncached p95 was 4569/27929 ms. Criterion 6 remains open: budgets are unaccepted, remote adapters unmeasured, and full regression is not green.

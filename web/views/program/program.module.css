@@ -293,6 +293,16 @@
   outline-offset: 2px;
 }
 @media (pointer: coarse) {
+  .muted > summary,
+  .panel > summary,
+  .savedViews > summary {
+    min-height: var(--clara-touch);
+    padding-block: 10px;
+  }
+  .mapControls button {
+    min-width: var(--clara-touch);
+    min-height: var(--clara-touch);
+  }
   .search input,
   .views input[type="file"] {
     min-height: var(--clara-touch);

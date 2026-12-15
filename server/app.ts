@@ -120,6 +120,8 @@ function refuse(c: Context, refusal: Refusal): Response {
 
 function assistantError(error: unknown): { code: string; message: string; status: number } {
   if (error instanceof ProviderFailure) {
+    if (error.code === 'PROVIDER_REFUSED')
+      return { code: error.code, message: error.message, status: 422 };
     const status =
       error.code === 'PROVIDER_BAD_REQUEST'
         ? 400

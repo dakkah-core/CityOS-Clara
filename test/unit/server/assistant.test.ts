@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { serializeProgramAssistantContext } from '../../../library/assistant/context.js';
 import {
   type AssistantStreamEvent,
   assistantDisclosureSchema,
@@ -241,6 +242,31 @@ describe('OpenCodex Responses transport', () => {
         }
       }).rejects.toMatchObject({ code: 'PROVIDER_PROTOCOL' });
       expect(events).toEqual([]);
+    },
+  );
+
+  it.each(['response.refusal.delta', 'response.refusal.done', 'completed-output'])(
+    'refuses %s without releasing buffered text or a mixed function call',
+    async (variant) => {
+      const output = [
+        { type: 'message', content: [{ type: 'refusal', refusal: 'private-refusal' }] },
+        { type: 'function_call', name: PROGRAM_SCHEDULE_TOOL, arguments: '{}' },
+      ];
+      const events = [
+        { type: 'response.output_text.delta', delta: 'private-partial' },
+        ...(variant === 'completed-output' ? [] : [{ type: variant, delta: 'private-refusal' }]),
+        { type: 'response.completed', response: { status: 'completed', output } },
+      ];
+      const body = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
+      const provider = new OpenCodexResponsesProvider({
+        fetch: async () => new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+      });
+      const received: ResponsesEvent[] = [];
+      await expect(async () => {
+        for await (const event of provider.stream(requestBase, new AbortController().signal))
+          received.push(event);
+      }).rejects.toMatchObject({ code: 'PROVIDER_REFUSED' });
+      expect(received).toEqual([]);
     },
   );
 
@@ -592,10 +618,10 @@ describe('Program assistant service', () => {
     const stream = service.program(caller, await request(), controller.signal);
     const first = await stream.next();
     expect(first.value?.type).toBe('disclosure');
-    const second = await stream.next();
-    expect(second.value?.type).toBe('text_delta');
+    const second = stream.next();
+    await vi.waitFor(() => expect(provider.requests).toHaveLength(1));
     controller.abort();
-    await expect(stream.next()).rejects.toMatchObject({ code: 'PROVIDER_CANCELLED' });
+    await expect(second).rejects.toMatchObject({ code: 'PROVIDER_CANCELLED' });
   });
 
   it('returns incomplete without a proposal if provider completion is missing', async () => {
@@ -613,6 +639,64 @@ describe('Program assistant service', () => {
     } catch (error) {
       expect(error).toMatchObject({ code: 'PROVIDER_INCOMPLETE' });
     }
-    expect(events).toEqual(['disclosure', 'text_delta']);
+    expect(events).toEqual(['disclosure']);
+  });
+
+  it('withholds text and proposals when final output contains a refusal', async () => {
+    const { board, service, provider, caller, request } = await fixture();
+    const before = board.storage.snapshot();
+    provider.output = [
+      { type: 'message', content: [{ type: 'refusal', refusal: 'private-refusal-marker' }] },
+      ...provider.output,
+    ];
+    const events: AssistantStreamEvent[] = [];
+    await expect(async () => {
+      for await (const event of service.program(
+        caller,
+        await request(),
+        new AbortController().signal,
+      ))
+        events.push(event);
+    }).rejects.toMatchObject({ code: 'PROVIDER_REFUSED' });
+    expect(events.map((event) => event.type)).toEqual(['disclosure']);
+    expect(JSON.stringify(events)).not.toContain('private-refusal-marker');
+    expect(board.storage.snapshot()).toEqual(before);
+  });
+
+  it('sends the same visibly escaped board strings shown in the disclosure', async () => {
+    const { board, service, provider, caller, request, program } = await fixture();
+    const projection = (await board.run(programProject, PERSON, {})).value;
+    const next = structuredClone(program);
+    const item = next.items[0];
+    const source = next.sources[0];
+    if (item === undefined || source === undefined) throw new Error('Missing synthetic records');
+    item.title = 'Work\u202Ehidden';
+    source.title = 'Source\u200Bhidden';
+    await board.run(programSave, PERSON, {
+      program: next,
+      version: projection.portfolio_file_tag ?? '',
+    });
+    const current = (await board.run(programProject, PERSON, {})).value;
+    const planned = serializeProgramAssistantContext(
+      current.program,
+      current.program.items[0] ?? item,
+    );
+    expect(planned).toContain('<U+202E>');
+    expect(planned).toContain('<U+200B>');
+    for await (const _event of service.program(
+      caller,
+      await request({
+        expected_board_version: current.board_version,
+        expected_portfolio_file_tag: current.portfolio_file_tag,
+      }),
+      new AbortController().signal,
+    )) {
+      // Consume the synthetic request.
+    }
+    const sent = JSON.stringify(provider.requests[0]?.input);
+    expect(sent).toContain('<U+202E>');
+    expect(sent).toContain('<U+200B>');
+    expect(sent).not.toContain('\u202E');
+    expect(sent).not.toContain('\u200B');
   });
 });

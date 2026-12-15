@@ -11,6 +11,7 @@ export type ProviderFailureCode =
   | 'PROVIDER_MODEL_UNAVAILABLE'
   | 'PROVIDER_TIMEOUT'
   | 'PROVIDER_CANCELLED'
+  | 'PROVIDER_REFUSED'
   | 'PROVIDER_PROTOCOL'
   | 'PROVIDER_INCOMPLETE'
   | 'PROVIDER_OUTPUT_LIMIT';
@@ -23,6 +24,41 @@ export class ProviderFailure extends Error {
   ) {
     super(message);
     this.name = 'ProviderFailure';
+  }
+}
+
+/** Refusals are terminal for Clara proposals, even when mixed with text or a function call. */
+export function refuseProviderReply(): never {
+  throw new ProviderFailure(
+    'PROVIDER_REFUSED',
+    'The model declined this request. No proposal was created.',
+  );
+}
+
+export function assertNoProviderRefusal(value: unknown): void {
+  const pending: unknown[] = [value];
+  let count = 0;
+  while (pending.length > 0) {
+    const item = pending.pop();
+    if (item === null || typeof item !== 'object') continue;
+    if (++count > 10000)
+      throw new ProviderFailure('PROVIDER_PROTOCOL', 'The model returned oversized output.');
+    if (Array.isArray(item)) {
+      if (item.length > 10000 || pending.length + item.length > 10000)
+        throw new ProviderFailure('PROVIDER_PROTOCOL', 'The model returned oversized output.');
+      for (const child of item) pending.push(child);
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    if (
+      record.type === 'refusal' ||
+      record.type === 'response.refusal.delta' ||
+      record.type === 'response.refusal.done'
+    )
+      refuseProviderReply();
+    // Inspect protocol content containers only; arbitrary tool arguments are inert strings.
+    for (const key of ['content', 'output', 'item', 'part'])
+      if (record[key] !== undefined) pending.push(record[key]);
   }
 }
 

@@ -299,22 +299,6 @@
         }
       }
     },
-    "program.links_for_ticket {\"id\":\"APP-3\"}": {
-      "value": {
-        "ticket_id": "APP-3",
-        "ticket_archived": false,
-        "exists": false,
-        "board_key": "APP",
-        "board_identity_state": "unbound",
-        "board_version": "<board version>",
-        "portfolio_file_tag": null,
-        "observed_at": "2026-11-16T09:00:22Z",
-        "items": [],
-        "total_matches": 0,
-        "returned": 0,
-        "omitted": 0
-      }
-    },
     "ticket.get {\"id\":\"APP-1\"}": {
       "value": {
         "ticket": {
@@ -346,22 +330,6 @@
           "commit_count": 0,
           "branches": []
         }
-      }
-    },
-    "program.links_for_ticket {\"id\":\"APP-1\"}": {
-      "value": {
-        "ticket_id": "APP-1",
-        "ticket_archived": false,
-        "exists": false,
-        "board_key": "APP",
-        "board_identity_state": "unbound",
-        "board_version": "<board version>",
-        "portfolio_file_tag": null,
-        "observed_at": "2026-11-16T09:00:24Z",
-        "items": [],
-        "total_matches": 0,
-        "returned": 0,
-        "omitted": 0
       }
     },
     "ticket.get {\"id\":\"APP-2\"}": {
@@ -402,6 +370,38 @@
         }
       }
     },
+    "program.links_for_ticket {\"id\":\"APP-3\"}": {
+      "value": {
+        "ticket_id": "APP-3",
+        "ticket_archived": false,
+        "exists": false,
+        "board_key": "APP",
+        "board_identity_state": "unbound",
+        "board_version": "<board version>",
+        "portfolio_file_tag": null,
+        "observed_at": "2026-11-16T09:00:22Z",
+        "items": [],
+        "total_matches": 0,
+        "returned": 0,
+        "omitted": 0
+      }
+    },
+    "program.links_for_ticket {\"id\":\"APP-1\"}": {
+      "value": {
+        "ticket_id": "APP-1",
+        "ticket_archived": false,
+        "exists": false,
+        "board_key": "APP",
+        "board_identity_state": "unbound",
+        "board_version": "<board version>",
+        "portfolio_file_tag": null,
+        "observed_at": "2026-11-16T09:00:22Z",
+        "items": [],
+        "total_matches": 0,
+        "returned": 0,
+        "omitted": 0
+      }
+    },
     "program.links_for_ticket {\"id\":\"APP-2\"}": {
       "value": {
         "ticket_id": "APP-2",
@@ -411,7 +411,7 @@
         "board_identity_state": "unbound",
         "board_version": "<board version>",
         "portfolio_file_tag": null,
-        "observed_at": "2026-11-16T09:00:26Z",
+        "observed_at": "2026-11-16T09:00:22Z",
         "items": [],
         "total_matches": 0,
         "returned": 0,

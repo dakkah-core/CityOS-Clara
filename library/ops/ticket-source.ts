@@ -3,7 +3,6 @@
  * joins the selected ticket to every live ticket and to the activity log, so fencing only the
  * requested ticket files would allow its derived fields to mix observations.
  */
-import { createHash } from 'node:crypto';
 import { fail } from '../errors.js';
 import { isLogPath } from '../format/events.js';
 import { ARCHIVE_DIR, CONFIG_PATH, nameIn, TICKETS_DIR } from '../format/paths.js';
@@ -120,7 +119,7 @@ export function assertTicketHistoryMatches(
 }
 
 /** A stable digest for cross-operation/chunk comparison without exposing path names or tags. */
-export function ticketSourceReceipt(sample: TicketSourceSample): string {
+export async function ticketSourceReceipt(sample: TicketSourceSample): Promise<string> {
   const canonical = JSON.stringify([
     sample.version,
     sample.config_tag,
@@ -128,7 +127,14 @@ export function ticketSourceReceipt(sample: TicketSourceSample): string {
     sample.archive.map(({ path, tag }) => [path, tag]),
     sample.activity.map(({ path, tag }) => [path, tag]),
   ]);
-  return `sha256:${createHash('sha256').update(canonical, 'utf8').digest('hex')}`;
+  const digest = await globalThis.crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(canonical),
+  );
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join(
+    '',
+  );
+  return `sha256:${hex}`;
 }
 
 /** Compare the ticket-derived source state at the start and end of an operation. */

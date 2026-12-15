@@ -25,9 +25,10 @@ import {
 import { putRelationship, putSource } from './edit.js';
 import { hierarchyOf, type ProgramNode, progressText } from './facts.js';
 import { ProgramMap } from './map.js';
+import { selectMapBranches } from './map-branches.js';
 import { MAP_NODE_LIMIT, type Viewport } from './map-facts.js';
 import css from './program.module.css';
-import { hierarchyProgramForSelection, mapItemsForSelection, selectProgramItems } from './query.js';
+import { hierarchyProgramForSelection, selectProgramItems } from './query.js';
 import { SavedProgramViews } from './saved-views.js';
 import { ProgramSchedule } from './schedule.js';
 import { dateMillis } from './schedule-facts.js';
@@ -37,6 +38,7 @@ import {
   parseProgramTableSort,
   sortProgramTableItems,
 } from './table-sort.js';
+import { LinkedTicketEdit } from './ticket-edit.js';
 import { type ProgramImportReview, ProgramTransfer, transferFor } from './transfer.js';
 
 type ProgressMap = ReturnType<typeof calculateProgramProgress>;
@@ -239,6 +241,7 @@ export function ProgramView() {
   );
   const [problem, setProblem] = useState<CallError>();
   const [loading, setLoading] = useState(true);
+  const [observation, setObservation] = useState(0);
   const version = clara.store.board.value?.version ?? '';
   useEffect(() => {
     let current = true;
@@ -248,6 +251,7 @@ export function ProgramView() {
       if (isRefusal(answer)) setProblem(answer);
       else {
         setReading(answer);
+        setObservation((n) => n + 1);
         draftStore.value = { ...draftStore.peek(), reading: answer };
         setProblem(undefined);
       }
@@ -297,6 +301,7 @@ export function ProgramView() {
       ) : null}
       <Workspace
         reading={reading}
+        observation={observation}
         fresh={!loading && problem === undefined}
         refresh={() => setAgain((n) => n + 1)}
       />
@@ -306,10 +311,12 @@ export function ProgramView() {
 
 function Workspace({
   reading,
+  observation,
   fresh,
   refresh,
 }: {
   reading: ProgramReading;
+  observation: number;
   fresh: boolean;
   refresh(): void;
 }) {
@@ -363,9 +370,20 @@ function Workspace({
   const unknownNoun = unknownCount === 1 ? 'item' : 'items';
   const unknownMatchText =
     unknownCount === 1 ? 'and is not counted as a match.' : 'and are not counted as matches.';
+  const [mapCollapsed, setMapCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [mapFocus, setMapFocus] = useState<string>();
   const mapSelection = useMemo(
-    () => mapItemsForSelection(displayProgram, selection, MAP_NODE_LIMIT),
-    [displayProgram, selection],
+    () =>
+      selectMapBranches(
+        displayProgram,
+        selection,
+        mapCollapsed,
+        mapFocus,
+        query.trim() !== '',
+        MAP_NODE_LIMIT,
+        route.params.programItem,
+      ),
+    [displayProgram, selection, mapCollapsed, mapFocus, query, route.params.programItem],
   );
   const hierarchyProgram = useMemo(
     () => hierarchyProgramForSelection(displayProgram, selection),
@@ -396,6 +414,26 @@ function Workspace({
   const canSave = writable && projectionFresh;
   const [view, setView] = useState<'map' | 'hierarchy' | 'table' | 'schedule'>('map');
   const [mapViewport, setMapViewport] = useState<Viewport>();
+  useEffect(() => setMapViewport(undefined), [query]);
+  const focusMap = (id: string | undefined) => {
+    setMapFocus(id);
+    if (id !== undefined)
+      setMapCollapsed((old) => {
+        const next = new Set(old);
+        next.delete(id);
+        return next;
+      });
+    setMapViewport(undefined);
+  };
+  const toggleMap = (id: string) => {
+    setMapCollapsed((old) => {
+      const next = new Set(old);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    setMapViewport(undefined);
+  };
   const heading = useRef<HTMLHeadingElement>(null);
   const editorInput = useRef<HTMLInputElement>(null);
   const [focusEditor, setFocusEditor] = useState(false);
@@ -816,15 +854,23 @@ function Workspace({
         </p>
       ) : null}
       <p class={css.muted}>
-        Read-only ticket links are scoped to selected board {reading.board_key} at board revision{' '}
-        {reading.board_version}; the portfolio file tag is {reading.portfolio_file_tag ?? 'absent'}.
-        This board has no persistent cross-board ID yet.
+        Selected board: {reading.board_key}. Portfolio and CityOS completeness are unknown.
         {reading.all_recorded_items_projected
-          ? ` All ${reading.projected_items} recorded portfolio items were included in this read.`
+          ? ''
           : ` Showing ${reading.projected_items} of ${reading.total_items} recorded portfolio items; ${reading.omitted_items} were omitted by the projection limit.`}{' '}
-        This does not establish that the portfolio or CityOS inventory is complete. Unresolved or
-        unprojected links retain portfolio snapshots, not verified ticket values.
+        Unchecked links show recorded snapshots, not verified ticket values.
       </p>
+      <details class={css.muted}>
+        <summary>Board and projection details</summary>
+        <p>
+          Read-only ticket links are scoped to selected board {reading.board_key} at board revision{' '}
+          {reading.board_version}; the portfolio file tag is{' '}
+          {reading.portfolio_file_tag ?? 'absent'}. This board has no persistent cross-board ID yet.
+          {reading.all_recorded_items_projected
+            ? ` All ${reading.projected_items} recorded portfolio items were included in this read.`
+            : ` ${reading.omitted_items} items were omitted from the ticket projection.`}
+        </p>
+      </details>
       <div class={css.search}>
         <label for="program-search">Search Program records and checked tickets</label>
         <input
@@ -843,17 +889,20 @@ function Workspace({
         >
           Clear search
         </Button>
-        <p id="program-search-help" class={css.muted}>
-          Terms are combined with AND. Use fields such as program.status, program.owner,
-          program.source, program.progress, program.progress_recorded, ticket.status or
-          ticket.assignee; quote phrases with spaces. Program progress is the effective full-scope
-          rollup shown in the views; progress_recorded searches only the stored input. Program
-          fields apply to Program-owned facts; linked title/status/owner snapshots are not treated
-          as live facts. Search covers all recorded items, including items beyond view and ticket
-          projection limits. Ticket fields and text are searchable only when resolved in this
-          selected board; otherwise they remain unknown. Unknown progress includes its reason.
-          Filtering never changes the full-program progress denominator.
-        </p>
+        <details id="program-search-help" class={css.muted}>
+          <summary>Program search syntax and limits</summary>
+          <p>
+            Terms are combined with AND. Use fields such as program.status, program.owner,
+            program.source, program.progress, program.progress_recorded, ticket.status or
+            ticket.assignee; quote phrases with spaces. Program progress is the effective full-scope
+            rollup shown in the views; progress_recorded searches only the stored input. Program
+            fields apply to Program-owned facts; linked title/status/owner snapshots are not treated
+            as live facts. Search covers all recorded items, including items beyond view and ticket
+            projection limits. Ticket fields and text are searchable only when resolved in this
+            selected board; otherwise they remain unknown. Unknown progress includes its reason.
+            Filtering never changes the full-program progress denominator.
+          </p>
+        </details>
       </div>
       <p id="program-search-result" class={selection.valid ? css.summary : css.error} role="status">
         {query.trim() === ''
@@ -947,6 +996,30 @@ function Workspace({
               onSelect={selectItem}
               progress={progress}
               matchedIds={selection.matchIds}
+              branches={{
+                fullProgram: displayProgram,
+                collapsed: mapCollapsed,
+                focus: mapSelection.root,
+                breadcrumb: mapSelection.breadcrumb,
+                children: mapSelection.children,
+                forced: query.trim() === '' ? new Set<string>() : selection.ancestorIds,
+                collapsedCount: mapSelection.collapsedCount,
+                outsideFocus: mapSelection.outsideFocus,
+                outsideSearch: mapSelection.outsideSearch,
+                omittedByLimit: mapSelection.omittedByLimit,
+                matchesByLimit: mapSelection.matchesByLimit,
+                focusedMatches: mapSelection.focusedMatches,
+                onFocus: focusMap,
+                onToggle: toggleMap,
+                onExpandAll: () => {
+                  setMapCollapsed(new Set());
+                  setMapViewport(undefined);
+                },
+                onCollapseAll: () => {
+                  setMapCollapsed(new Set(mapSelection.children.keys()));
+                  setMapViewport(undefined);
+                },
+              }}
               coverage={{
                 matchingItems: selection.matches.length,
                 renderedMatches: mapSelection.renderedMatches,
@@ -1132,6 +1205,16 @@ function Workspace({
                   ) : null}
                 </div>
               )}
+              {writable && itemProjection?.state === 'resolved_live' && itemProjection.ticket ? (
+                <LinkedTicketEdit
+                  key={`${reading.board_key}:${itemProjection.ticket.id}:${itemProjection.ticket.file_tag}`}
+                  boardKey={reading.board_key}
+                  ticket={itemProjection.ticket}
+                  observation={observation}
+                  disabled={!projectionFresh || editing || transferActive}
+                  refresh={refresh}
+                />
+              ) : null}
               <h4>Sources</h4>
               {selectedSources.length === 0 ? (
                 <p class={css.muted}>No sources recorded.</p>

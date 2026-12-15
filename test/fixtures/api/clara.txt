@@ -266,7 +266,9 @@ ticketComment
 ticketComplete
 ticketContext
 ticketCreate
+ticketEditGuarded
 ticketGet
+ticketGetMany
 ticketHeader
 ticketId
 ticketLine

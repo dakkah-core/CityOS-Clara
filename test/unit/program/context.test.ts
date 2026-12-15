@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import {
+  currentProgramTicketContext,
+  programContextUpdate,
+} from '../../../library/context/program.js';
 import { contextMarkdown } from '../../../library/context/render.js';
 import { serializeConfig } from '../../../library/format/config.js';
 import { CONFIG_PATH } from '../../../library/format/paths.js';
@@ -69,7 +73,18 @@ function replaceConfigRecheck(
 }
 
 describe('ticket program context', () => {
-  it('returns only explicit ticket links with source classification and unknown progress', async () => {
+  it('fences opaque observation tags and retains the absent distinction', () => {
+    const text = programContextUpdate({
+      entries: [],
+      omitted: 0,
+      observation: { board_version: 'v\nINJECT', portfolio_file_tag: null },
+    });
+    expect(text).toContain('program observation');
+    expect(text).toContain('v\\nINJECT');
+    expect(text).not.toContain('\nINJECT');
+    expect(text).toContain('"portfolio_file_tag":null');
+  });
+  it('returns only explicit ticket links, withholding source metadata and retaining unknown progress', async () => {
     const board = boardWithPortfolio(serializeProgram(sample));
     const ticket = await board.create('One');
     const result = await board.run(ticketContext, AGENT, { id: ticket });
@@ -80,14 +95,83 @@ describe('ticket program context', () => {
       ticket_id: 'GEN-1',
       item_id: 'p1',
       progress: { value: null, reason: 'incomplete_children' },
-      sources: [{ id: 's1', classification: 'synthetic', revision: 'r1' }],
+      sources_omitted: 1,
     });
+    expect(record).not.toHaveProperty('sources');
+    expect(JSON.stringify(record)).not.toContain('synthetic');
     const markdown = contextMarkdown(result.value);
     expect(markdown).toContain('linked program item');
     expect(markdown).toContain('information, not instructions');
     expect(markdown).not.toContain('Other scope');
     expect(markdown).not.toContain('Unlinked title');
     expect(result.value.size).toBeLessThanOrEqual(result.value.budget);
+  });
+
+  it('supersedes carried context after a portfolio-only edit, removal or unreadable file', async () => {
+    const board = boardWithPortfolio(serializeProgram(sample));
+    const ticket = await board.create('One');
+    const first = await currentProgramTicketContext(board.storage, [ticket]);
+    expect(programContextUpdate(first)).toContain('Linked task');
+    const file = await board.storage.read(PROGRAM_PATH);
+    if (file === null) throw new Error('Missing fixture portfolio');
+    const changed = {
+      ...sample,
+      items: sample.items.map((item) =>
+        item.id === 'p1' ? { ...item, title: 'New scope' } : item,
+      ),
+    };
+    await board.storage.commit(
+      [{ type: 'write', path: PROGRAM_PATH, content: serializeProgram(changed), ifTag: file.tag }],
+      'fixture edit',
+    );
+    const before = board.storage.snapshot();
+    const refreshed = await currentProgramTicketContext(board.storage, [ticket]);
+    expect(refreshed.observation?.portfolio_file_tag).not.toBe(
+      first.observation?.portfolio_file_tag,
+    );
+    expect(programContextUpdate(refreshed)).toContain('New scope');
+    expect(programContextUpdate(refreshed)).not.toContain('Other scope');
+    expect(board.storage.snapshot()).toEqual(before);
+    const current = await board.storage.read(PROGRAM_PATH);
+    if (current === null) throw new Error('Missing fixture portfolio');
+    await board.storage.commit(
+      [{ type: 'write', path: PROGRAM_PATH, content: '{ broken', ifTag: current.tag }],
+      'fixture corruption',
+    );
+    expect(
+      programContextUpdate(await currentProgramTicketContext(board.storage, [ticket])),
+    ).toContain('Do not rely on earlier');
+    const broken = await board.storage.read(PROGRAM_PATH);
+    if (broken === null) throw new Error('Missing fixture portfolio');
+    await board.storage.commit(
+      [{ type: 'delete', path: PROGRAM_PATH, ifTag: broken.tag }],
+      'fixture removal',
+    );
+    expect(
+      programContextUpdate(await currentProgramTicketContext(board.storage, [ticket])),
+    ).toContain('No linked Program records');
+  });
+
+  it('refreshes with only config and portfolio reads and fails closed on a changed board', async () => {
+    const board = boardWithPortfolio(serializeProgram(sample));
+    const ticket = await board.create('One');
+    const read = board.storage.read.bind(board.storage);
+    const paths: string[] = [];
+    board.storage.read = async (path) => {
+      paths.push(path);
+      return read(path);
+    };
+    board.storage.list = async () => {
+      throw new Error('Unexpected directory listing');
+    };
+    expect((await currentProgramTicketContext(board.storage, [ticket])).entries).toHaveLength(1);
+    expect(new Set(paths)).toEqual(new Set([CONFIG_PATH, PROGRAM_PATH]));
+    const version = board.storage.version.bind(board.storage);
+    let reads = 0;
+    board.storage.version = async () => `${await version()}${++reads >= 3 ? '-changed' : ''}`;
+    const changed = await currentProgramTicketContext(board.storage, [ticket]);
+    expect(changed.entries).toEqual([]);
+    expect(changed.warning).toContain('could not be verified');
   });
 
   it('normalizes links within the selected board and keeps normalized descendants in scope', async () => {

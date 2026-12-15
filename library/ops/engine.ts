@@ -280,16 +280,33 @@ export async function execute<I, O>(
 
     const undoable = tx.isPerson && session.local !== undefined && operation.undoable !== false;
     const before = undoable ? await snapshot(session.storage, plan.files) : [];
+    let version: string;
     try {
       if (before === undefined) {
         throw fail('CONFLICT', 'The board changed while this ran.', 'Run the command again.');
       }
-      const { version } = await session.storage.commit(
+      ({ version } = await session.storage.commit(
         plan.changes,
         commitMessage(tx.events, actor),
         board.version,
-      );
-      if (undoable && session.local !== undefined && before.length > 0) {
+      ));
+    } catch (error) {
+      if (!isClaraError(error)) {
+        throw fail(
+          'STORAGE_ERROR',
+          'The board commit outcome could not be confirmed.',
+          'Read back the board version and activity before retrying.',
+        );
+      }
+      if (error.code !== 'CONFLICT' || attempt >= MAX_ATTEMPTS) throw error;
+      await sleep(2 ** attempt * 10 + Math.floor(session.env.random.next() * 20));
+      continue;
+    }
+
+    // A successful commit must never be retried because local bookkeeping failed.
+    // The board and its events are already saved; report the repair boundary to the caller.
+    if (undoable && session.local !== undefined && before.length > 0) {
+      try {
         await recordUndo(session.local, {
           op: operation.name,
           actor,
@@ -297,13 +314,20 @@ export async function execute<I, O>(
           events: tx.events.map((event) => event.id),
           files: before,
         });
+      } catch {
+        tx.warn(
+          'The board was saved, but the local undo record could not be completed. Check undo history before relying on it.',
+        );
       }
-      await tx.runHooks();
-      tell(session, { events: tx.events, config: board.config });
-      return { value, warnings: tx.warnings, events: tx.events, version, changed: true };
-    } catch (error) {
-      if (!isClaraError(error) || error.code !== 'CONFLICT' || attempt >= MAX_ATTEMPTS) throw error;
-      await sleep(2 ** attempt * 10 + Math.floor(session.env.random.next() * 20));
     }
+    try {
+      await tx.runHooks();
+    } catch {
+      tx.warn(
+        'The board was saved, but local follow-up bookkeeping may be incomplete. Read back the affected local state before continuing.',
+      );
+    }
+    tell(session, { events: tx.events, config: board.config });
+    return { value, warnings: tx.warnings, events: tx.events, version, changed: true };
   }
 }

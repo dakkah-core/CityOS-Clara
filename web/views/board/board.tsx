@@ -21,6 +21,11 @@ import { isTyping } from '../../shell/keys.js';
 import { moveChange } from '../../state/actions.js';
 import { type Clara, canChange, useClara } from '../../state/context.js';
 import { useFilter } from '../filter.js';
+import {
+  MembershipControls,
+  MembershipScope,
+  useProgramMembership,
+} from '../program/membership.js';
 import { BoardCard } from './card.js';
 import { type DragTarget, pressCard } from './drag.js';
 import { followEdges } from './edges.js';
@@ -143,6 +148,10 @@ export function BoardView() {
   const all = store.cards.value;
   const groupings = useMemo(() => groupingsFor(all, grouping), [all, grouping]);
   const board = store.board.value;
+  const membership = useProgramMembership(
+    clara,
+    all.map((card) => card.id),
+  );
   const filter = useFilter(clara, query, board?.version);
   const [carried, setCarried] = useState<Carried>();
   const [dragging, setDragging] = useState<string>();
@@ -159,8 +168,12 @@ export function BoardView() {
   }, []);
 
   const shown = useMemo(
-    () => (filter.ids === undefined ? all : all.filter((card) => filter.ids?.has(card.id))),
-    [all, filter.ids],
+    () =>
+      all.filter(
+        (card) =>
+          (filter.ids === undefined || filter.ids.has(card.id)) && membership.includes(card.id),
+      ),
+    [all, filter.ids, membership],
   );
   const uncut = useMemo(() => lanesOf(shown, grouping, all), [shown, grouping, all]);
   const lanes = useMemo(() => cut(uncut, opened), [uncut, opened]);
@@ -372,140 +385,143 @@ export function BoardView() {
   ) as Record<Status, number>;
 
   return (
-    <div
-      ref={root}
-      class={`board ${grouping === 'none' ? 'board-flat' : 'board-laned'}${dragging === undefined ? '' : ' board-dragging'}`}
-    >
-      <div class="board-bar">
-        <BoardLook here="board" />
-        <p class="board-count">
-          {filter.ids === undefined
-            ? plural(all.length, 'ticket')
-            : `${plural(shown.length, 'ticket')} of ${all.length} match`}
-        </p>
-        {filter.refusal === undefined ? null : (
-          <p class="board-notice" role="alert">
-            The filter cannot be read: {filter.refusal.message} {filter.refusal.hint} Every ticket
-            is shown.
+    <MembershipScope value={membership}>
+      <div
+        ref={root}
+        class={`board ${grouping === 'none' ? 'board-flat' : 'board-laned'}${dragging === undefined ? '' : ' board-dragging'}`}
+      >
+        <div class="board-bar">
+          <BoardLook here="board" />
+          <MembershipControls value={membership} />
+          <p class="board-count">
+            {filter.ids === undefined
+              ? plural(all.length, 'ticket')
+              : `${plural(shown.length, 'ticket')} of ${all.length} match`}
           </p>
-        )}
-        {filter.ids !== undefined && shown.length === 0 ? (
-          <p class="board-notice" role="status">
-            No tickets match “{query}”.{' '}
-            <Button size="sm" kind="quiet" onClick={() => router.setParams({ q: '' })}>
-              Clear the filter
-            </Button>
-          </p>
-        ) : null}
-        {groupings.length < 2 ? null : (
-          <label class="board-group">
-            <span class="board-group-label">Lanes</span>
-            <select
-              class="select select-sm"
-              value={grouping}
-              onChange={(event) => {
-                const value = event.currentTarget.value;
-                router.setParams({ group: value === 'none' ? '' : value });
-              }}
-            >
-              {groupings.map((value) => (
-                <option key={value} value={value}>
-                  {GROUPING_LABELS[value]}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-      </div>
-      <div class="board-scroll" ref={scroller}>
-        <div class="board-heads">
-          {STATUSES.map((status) => (
-            <ColumnHead
-              key={status}
-              status={status}
-              count={fullTotals[status]}
-              config={board.config}
-              onAdd={
-                changes
-                  ? () => (ui.creating.value = { status: status as 'backlog' | 'todo' })
-                  : undefined
+          {filter.refusal === undefined ? null : (
+            <p class="board-notice" role="alert">
+              The filter cannot be read: {filter.refusal.message} {filter.refusal.hint} Every ticket
+              is shown.
+            </p>
+          )}
+          {filter.ids !== undefined && shown.length === 0 ? (
+            <p class="board-notice" role="status">
+              No tickets match “{query}”.{' '}
+              <Button size="sm" kind="quiet" onClick={() => router.setParams({ q: '' })}>
+                Clear the filter
+              </Button>
+            </p>
+          ) : null}
+          {groupings.length < 2 ? null : (
+            <label class="board-group">
+              <span class="board-group-label">Lanes</span>
+              <select
+                class="select select-sm"
+                value={grouping}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  router.setParams({ group: value === 'none' ? '' : value });
+                }}
+              >
+                {groupings.map((value) => (
+                  <option key={value} value={value}>
+                    {GROUPING_LABELS[value]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+        <div class="board-scroll" ref={scroller}>
+          <div class="board-heads">
+            {STATUSES.map((status) => (
+              <ColumnHead
+                key={status}
+                status={status}
+                count={fullTotals[status]}
+                config={board.config}
+                onAdd={
+                  changes
+                    ? () => (ui.creating.value = { status: status as 'backlog' | 'todo' })
+                    : undefined
+                }
+              />
+            ))}
+          </div>
+          {laid.map((lane) => (
+            <section
+              key={lane.key}
+              class="lane"
+              aria-label={
+                grouping === 'none' ? 'Board' : `${lane.title}, ${plural(lane.count, 'ticket')}`
               }
-            />
+            >
+              {grouping === 'none' ? null : (
+                <h2 class="lane-head">
+                  <span class="lane-title">{lane.title}</span>
+                  <span class="lane-count">{lane.count}</span>
+                </h2>
+              )}
+              <div class="lane-columns">
+                {STATUSES.map((status) => {
+                  const cards = lane.columns[status];
+                  const key = `${lane.key}/${status}`;
+                  const hidden =
+                    (uncut.find((other) => other.key === lane.key)?.columns[status].length ?? 0) -
+                    (lanes.find((other) => other.key === lane.key)?.columns[status].length ?? 0);
+                  const target =
+                    over !== undefined &&
+                    over.status === status &&
+                    (grouping === 'none' || over.lane === lane.value);
+                  const others = cards.filter((card) => card.id !== dragging);
+                  const before = target ? others[over.index]?.id : undefined;
+                  const after = target && before === undefined ? others.at(-1)?.id : undefined;
+                  return (
+                    <div key={status} class={target ? 'column column-target' : 'column'}>
+                      <ul
+                        class="column-cards"
+                        data-column={status}
+                        {...(lane.value === null ? {} : { 'data-lane': lane.value })}
+                        aria-label={`${statusLabel(status)}${grouping === 'none' ? '' : `, ${lane.title}`}, ${plural(cards.length, 'ticket')}`}
+                      >
+                        {cards.map((card) => (
+                          <BoardCard
+                            key={card.id}
+                            card={card}
+                            tabbable={card.id === focusedShown}
+                            lifted={card.id === dragging || card.id === carried?.id}
+                            {...(card.id === before ? { drop: 'before' as const } : {})}
+                            {...(card.id === after ? { drop: 'after' as const } : {})}
+                            onKeyDown={onCardKey}
+                            onPointerDown={onCardPointer}
+                          />
+                        ))}
+                      </ul>
+                      {hidden > 0 ? (
+                        <Button
+                          size="sm"
+                          kind="quiet"
+                          class="column-more"
+                          onClick={() => setOpened(new Set([...opened, key]))}
+                        >
+                          Show {hidden} more
+                        </Button>
+                      ) : null}
+                      {cards.length === 0 && totals[status] === 0 && grouping === 'none' ? (
+                        <p class="column-empty">No tickets</p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           ))}
         </div>
-        {laid.map((lane) => (
-          <section
-            key={lane.key}
-            class="lane"
-            aria-label={
-              grouping === 'none' ? 'Board' : `${lane.title}, ${plural(lane.count, 'ticket')}`
-            }
-          >
-            {grouping === 'none' ? null : (
-              <h2 class="lane-head">
-                <span class="lane-title">{lane.title}</span>
-                <span class="lane-count">{lane.count}</span>
-              </h2>
-            )}
-            <div class="lane-columns">
-              {STATUSES.map((status) => {
-                const cards = lane.columns[status];
-                const key = `${lane.key}/${status}`;
-                const hidden =
-                  (uncut.find((other) => other.key === lane.key)?.columns[status].length ?? 0) -
-                  (lanes.find((other) => other.key === lane.key)?.columns[status].length ?? 0);
-                const target =
-                  over !== undefined &&
-                  over.status === status &&
-                  (grouping === 'none' || over.lane === lane.value);
-                const others = cards.filter((card) => card.id !== dragging);
-                const before = target ? others[over.index]?.id : undefined;
-                const after = target && before === undefined ? others.at(-1)?.id : undefined;
-                return (
-                  <div key={status} class={target ? 'column column-target' : 'column'}>
-                    <ul
-                      class="column-cards"
-                      data-column={status}
-                      {...(lane.value === null ? {} : { 'data-lane': lane.value })}
-                      aria-label={`${statusLabel(status)}${grouping === 'none' ? '' : `, ${lane.title}`}, ${plural(cards.length, 'ticket')}`}
-                    >
-                      {cards.map((card) => (
-                        <BoardCard
-                          key={card.id}
-                          card={card}
-                          tabbable={card.id === focusedShown}
-                          lifted={card.id === dragging || card.id === carried?.id}
-                          {...(card.id === before ? { drop: 'before' as const } : {})}
-                          {...(card.id === after ? { drop: 'after' as const } : {})}
-                          onKeyDown={onCardKey}
-                          onPointerDown={onCardPointer}
-                        />
-                      ))}
-                    </ul>
-                    {hidden > 0 ? (
-                      <Button
-                        size="sm"
-                        kind="quiet"
-                        class="column-more"
-                        onClick={() => setOpened(new Set([...opened, key]))}
-                      >
-                        Show {hidden} more
-                      </Button>
-                    ) : null}
-                    {cards.length === 0 && totals[status] === 0 && grouping === 'none' ? (
-                      <p class="column-empty">No tickets</p>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        ))}
+        <div class="visually-hidden" aria-live="assertive" aria-atomic="true">
+          {heard}
+        </div>
       </div>
-      <div class="visually-hidden" aria-live="assertive" aria-atomic="true">
-        {heard}
-      </div>
-    </div>
+    </MembershipScope>
   );
 }
 

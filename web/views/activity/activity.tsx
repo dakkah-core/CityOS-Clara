@@ -19,6 +19,7 @@ import { type Clara, useClara } from '../../state/context.js';
 import { formatRoute } from '../../state/router.js';
 import { isRefusal } from '../../state/store.js';
 import type { Choice } from '../../state/ui.js';
+import { CurrentTicketMembership } from '../program/membership.js';
 import { useReading } from '../reading.js';
 import { actorsOf, byDay, localDay, MOST, newest, PAGE } from './facts.js';
 import { Line } from './line.js';
@@ -187,6 +188,9 @@ export function ActivityView() {
         onClear={() => router.setParams({ actor: '' })}
       />
       {card === undefined ? null : <p class="activity-subject">{card.title}</p>}
+      {card === undefined || replaying ? null : (
+        <CurrentTicketMembership key={card.id} id={card.id} />
+      )}
       {replaying || seen.length === 0 ? null : (
         <Button
           ref={replayButton}

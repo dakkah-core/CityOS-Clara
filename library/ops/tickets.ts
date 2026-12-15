@@ -348,14 +348,19 @@ export const ticketGetManySchema = z.object({
   entries: z.array(ticketGetManyEntrySchema),
 });
 const ticketGetManyInput = z.strictObject({
-  ticket_ids: z.array(idIn).min(1).max(200),
+  ticket_ids: z
+    .array(idIn)
+    .min(1)
+    .max(200)
+    .describe('Selected-board ticket IDs, in the order to return them.'),
   /** UTF-8 bytes of the serialized response, including the receipt and all ticket bodies. */
   max_bytes: z
     .number()
     .int()
     .min(TICKET_GET_MANY_MIN_BYTES)
     .max(TICKET_GET_MANY_MAX_BYTES)
-    .optional(),
+    .optional()
+    .describe('Maximum UTF-8 bytes for the complete response, up to 2,000,000.'),
 });
 
 function serializedBytes(value: unknown): number {
@@ -443,7 +448,7 @@ export const ticketGetMany = defineOperation({
       board_key: tx.board.config.key,
       board_version: first.version,
       config_file_tag: first.config_tag as string,
-      ticket_source_receipt: ticketSourceReceipt(first),
+      ticket_source_receipt: await ticketSourceReceipt(first),
       observed_at: tx.ts,
       entries,
     };

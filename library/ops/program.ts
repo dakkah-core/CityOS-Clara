@@ -568,7 +568,7 @@ export const programLinksForTickets = defineOperation({
       board_key: tx.board.config.key,
       board_version: tx.board.version,
       config_file_tag: snapshotConfigTag,
-      ticket_source_receipt: ticketSourceReceipt(firstTicketSource),
+      ticket_source_receipt: await ticketSourceReceipt(firstTicketSource),
       portfolio_file_tag: file?.tag ?? null,
       observed_at: tx.ts,
     };

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import {
   PROGRAM_ASSISTANT_EXCLUDED_CATEGORIES,
   programAssistantDisclosureCategories,
-  programAssistantModelContext,
   programAssistantSources,
+  serializeProgramAssistantContext,
 } from '../../../library/assistant/context.js';
 import type {
   AssistantDisclosure,
@@ -374,7 +374,7 @@ export function ProgramAssistant({
           <details>
             <summary>Exact Program record and source fields to send</summary>
             <pre class={css.assistantContext}>
-              {JSON.stringify(programAssistantModelContext(reading.program, item), null, 2)}
+              {serializeProgramAssistantContext(reading.program, item)}
             </pre>
           </details>
           <p class={css.muted}>

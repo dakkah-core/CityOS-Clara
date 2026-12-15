@@ -82,6 +82,7 @@ import {
 } from './sprints.js';
 import { syncApply } from './sync.js';
 import { templateList } from './templates.js';
+import { ticketEditGuarded } from './ticket-guarded.js';
 import {
   ticketArchive,
   ticketAssign,
@@ -143,6 +144,7 @@ export const OPERATIONS: readonly AnyOperation[] = [
   ticketList,
   ticketNext,
   ticketUpdate,
+  ticketEditGuarded,
   ticketAssign,
   ticketMove,
   ticketClaim,

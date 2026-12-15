@@ -1,5 +1,10 @@
 import type { ModelProvider, ProviderModel, ResponsesEvent, ResponsesRequest } from './provider.js';
-import { ProviderFailure, validateResponsesRequest } from './provider.js';
+import {
+  assertNoProviderRefusal,
+  ProviderFailure,
+  refuseProviderReply,
+  validateResponsesRequest,
+} from './provider.js';
 
 const DEFAULT_BASE_URL = 'http://127.0.0.1:10100/v1';
 const MODEL_LIST_LIMIT = 256_000;
@@ -402,8 +407,6 @@ const INTERIM_EVENTS = new Set([
   'response.output_text.done',
   'response.function_call_arguments.delta',
   'response.function_call_arguments.done',
-  'response.refusal.delta',
-  'response.refusal.done',
   'response.reasoning_summary_text.delta',
   // OpenCodex adds this exact Codex-only accounting event. Its payload is discarded and never
   // becomes user-facing quota state. Do not broaden this to a codex.* wildcard.
@@ -561,6 +564,9 @@ export class OpenCodexResponsesProvider implements ModelProvider {
         const type = record.type;
         if (completed)
           throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent data after completion.');
+        if (type === 'response.refusal.delta' || type === 'response.refusal.done')
+          refuseProviderReply();
+        assertNoProviderRefusal(record);
         if (type === 'response.output_text.delta') {
           if (typeof record.delta !== 'string') {
             throw new ProviderFailure('PROVIDER_PROTOCOL', 'OpenCodex sent an invalid text event.');
@@ -606,6 +612,7 @@ export class OpenCodexResponsesProvider implements ModelProvider {
             );
           }
           const completedResponse = result as Record<string, unknown>;
+          assertNoProviderRefusal(completedResponse);
           assertMetadataSupported(completedResponse);
           if (
             completedResponse.status !== 'completed' ||

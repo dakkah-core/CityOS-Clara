@@ -11,3 +11,31 @@
 {"v":1,"id":"01M9VWNMSPEHWPR6HDWF322J7R","ts":"2026-12-15T03:41:50Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-90","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
 {"v":1,"id":"01M9VX4ETK3ZCSK4EGFBNSKD4T","ts":"2026-12-15T03:49:56Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-90","data":{"handoff":true}}
 {"v":1,"id":"01M9W1NFKFJV72X5S60DZVY96X","ts":"2026-12-15T05:09:08Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-90","data":{"handoff":true,"ticked":[1,2,3,4,5]}}
+{"v":1,"id":"01M9W57WX6AS52WPQHJVDCZM27","ts":"2026-12-15T06:11:37Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-90","data":{"handoff":true,"ticked":[1,2,3,4,5]}}
+{"v":1,"id":"01M9W5AMK85D8D4V9BADT70XN7","ts":"2026-12-15T06:13:07Z","actor":"qahtani1979","kind":"created","ticket":"CLA-91","data":{"title":"CT-12: Integrate selected-board Program membership in Clara work views","type":"task","status":"todo","priority":"p1"}}
+{"v":1,"id":"01M9W5AXBJ7CNXXWCHWX8XBK6X","ts":"2026-12-15T06:13:16Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-91","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
+{"v":1,"id":"01M9W6SDAVSN11BSW1MC8070P6","ts":"2026-12-15T06:38:39Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-91","data":{"handoff":true,"ticked":[1,2,3,4]}}
+{"v":1,"id":"01M9W6W2A8BYS619H8J3FJSYQP","ts":"2026-12-15T06:40:06Z","actor":"qahtani1979","kind":"created","ticket":"CLA-92","data":{"title":"CT-04/08: Validate isolated scoped membership and baseline candidate","type":"task","status":"todo","priority":"p1"}}
+{"v":1,"id":"01M9W6WK4KMPTSYANVD6KAJKD8","ts":"2026-12-15T06:40:24Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-92","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
+{"v":1,"id":"01M9W77DQZWB4DG5085EMMR7SJ","ts":"2026-12-15T06:46:19Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-92","data":{"handoff":true,"ticked":[1,2,3,4]}}
+{"v":1,"id":"01M9W7ASSTBZ252R11RRB535DP","ts":"2026-12-15T06:48:09Z","actor":"qahtani1979","kind":"created","ticket":"CLA-93","data":{"title":"CT-07: Guard owner-routed ticket edits by observed file tag","type":"task","status":"todo","priority":"p1"}}
+{"v":1,"id":"01M9W7B4GM939270C6WSBPB8QE","ts":"2026-12-15T06:48:20Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-93","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
+{"v":1,"id":"01M9W8KJTQWRX8ZJ5QZNB9T9RA","ts":"2026-12-15T07:10:26Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-93","data":{"handoff":true,"ticked":[1,2,3,4]}}
+{"v":1,"id":"01M9W8TGPY6N8ZPPMSY1RWHGZX","ts":"2026-12-15T07:14:13Z","actor":"qahtani1979","kind":"created","ticket":"CLA-94","data":{"title":"CT-09: Add Program map branch focus and expansion","type":"task","status":"todo","priority":"p1"}}
+{"v":1,"id":"01M9W8TQ1FC0QQ2YN9KYG1S3FK","ts":"2026-12-15T07:14:19Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-94","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
+{"v":1,"id":"01M9WAC8A8A9SMD9H3GYSB9K7W","ts":"2026-12-15T07:41:23Z","actor":"qahtani1979","kind":"created","ticket":"CLA-95","data":{"title":"CT-03/06: Validate isolated board identity and registry proposals","type":"task","status":"todo","priority":"p1"}}
+{"v":1,"id":"01M9WACETCGS2Z4SEDB820X7AW","ts":"2026-12-15T07:41:29Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-95","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
+{"v":1,"id":"01M9WACGV8ZDSG3P9ZST4M08B8","ts":"2026-12-15T07:41:31Z","actor":"qahtani1979","kind":"created","ticket":"CLA-96","data":{"title":"CT-10/11: Rehearse isolated source exchange and rollback","type":"task","status":"todo","priority":"p1"}}
+{"v":1,"id":"01M9WACR5GD8DGKPTWHP2GCMDB","ts":"2026-12-15T07:41:39Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-96","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
+{"v":1,"id":"01M9WACSMCG15J7PHCB1ST51T2","ts":"2026-12-15T07:41:40Z","actor":"qahtani1979","kind":"created","ticket":"CLA-97","data":{"title":"CT-14: Refresh bounded Program context on resumed work","type":"task","status":"todo","priority":"p2"}}
+{"v":1,"id":"01M9WACYX6NN0WE94CWTCRVDG6","ts":"2026-12-15T07:41:46Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-97","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
+{"v":1,"id":"01M9WBZQSNTPVW3NDN2B6KR5G8","ts":"2026-12-15T08:09:30Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-95","data":{"handoff":true,"ticked":[1,2]}}
+{"v":1,"id":"01M9WBZS32FA4GG69B9F41DDV8","ts":"2026-12-15T08:09:31Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-96","data":{"handoff":true,"ticked":[1,2]}}
+{"v":1,"id":"01M9WBZW1C9PQKE4EJQYSAV3NQ","ts":"2026-12-15T08:09:34Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-97","data":{"handoff":true,"ticked":[1,2]}}
+{"v":1,"id":"01M9WBZYNBG10ZNYB46Q1EKM0V","ts":"2026-12-15T08:09:37Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-92","data":{"handoff":true,"ticked":[1,2,3,4]}}
+{"v":1,"id":"01M9WC00SE096JNH9Z2GKNR33E","ts":"2026-12-15T08:09:39Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-93","data":{"handoff":true,"ticked":[1,2,3,4]}}
+{"v":1,"id":"01M9WCE7SG9SD4M4DSAX635JD5","ts":"2026-12-15T08:17:25Z","actor":"qahtani1979","kind":"created","ticket":"CLA-98","data":{"title":"CT-16: Separate committed writes from local recovery failures","type":"task","status":"todo","priority":"p2"}}
+{"v":1,"id":"01M9WCEJ5SFWTYF8R8JJV19NX1","ts":"2026-12-15T08:17:35Z","actor":"qahtani1979","kind":"claimed","ticket":"CLA-98","data":{"from":"todo","to":"in_progress","assignee":"qahtani1979"}}
+{"v":1,"id":"01M9WCEMBJ1CBHMMJ6YH8FYY6T","ts":"2026-12-15T08:17:38Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-98","data":{"handoff":true,"ticked":[1,2,3]}}
+{"v":1,"id":"01M9WCENXS0C29CN95BPYBVRP9","ts":"2026-12-15T08:17:39Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-94","data":{"handoff":true,"ticked":[1,2,3]}}
+{"v":1,"id":"01M9WCEQQMKA7WBGPKX2SJKM6W","ts":"2026-12-15T08:17:41Z","actor":"qahtani1979","kind":"checkpointed","ticket":"CLA-95","data":{"handoff":true,"ticked":[1,2]}}

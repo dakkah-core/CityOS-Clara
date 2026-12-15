@@ -21,6 +21,7 @@ import { staticPage } from '../../library/export/static.js';
 import { pagePath } from '../../library/format/paths.js';
 import { loadLog } from '../../library/log/log.js';
 import { execute, type Session } from '../../library/ops/engine.js';
+import { createBoardCache } from '../../library/ops/load.js';
 import { programSave } from '../../library/ops/program.js';
 import { projectInit } from '../../library/ops/project.js';
 import { OPERATIONS } from '../../library/ops/registry.js';
@@ -210,20 +211,7 @@ async function benchmarkBoard(ticketCount: number): Promise<Record<string, unkno
       },
     });
 
-    const calls = new Map<string, number>();
-    const operationMs = new Map<string, number>();
     const operationByName = new Map(OPERATIONS.map((operation) => [operation.name, operation]));
-    const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
-      const operation = operationByName.get(name);
-      if (operation === undefined) throw new Error(`Snapshot asked for unregistered ${name}.`);
-      calls.set(name, (calls.get(name) ?? 0) + 1);
-      const started = performance.now();
-      try {
-        return (await execute(operation, session, PERSON, input)).value;
-      } finally {
-        operationMs.set(name, (operationMs.get(name) ?? 0) + performance.now() - started);
-      }
-    };
 
     const portfolio = await storage.read('program/portfolio.json');
     const history = await loadLog(storage);
@@ -232,45 +220,97 @@ async function benchmarkBoard(ticketCount: number): Promise<Record<string, unkno
       clara: 'local-disk-benchmark',
       events: history.events,
     };
-    const snapshotSamples: number[] = [];
-    const ticketDetailSamples: number[] = [];
-    const programLinkSamples: number[] = [];
-    const remainderSamples: number[] = [];
-    const snapshotByteSamples: number[] = [];
-    let lastCalls: Record<string, number> = {};
-    let lastSnapshot: Awaited<ReturnType<typeof takeSnapshot>> | undefined;
+    const measureMode = async (useSharedBoardCache: boolean) => {
+      const calls = new Map<string, number>();
+      const operationMs = new Map<string, number>();
+      const snapshotSamples: number[] = [];
+      const snapshotByteSamples: number[] = [];
+      const callSamples = new Map<string, number[]>();
+      const timeSamples = new Map<string, number[]>();
+      let lastCalls: Record<string, number> = {};
+      let lastSnapshot: Awaited<ReturnType<typeof takeSnapshot>> | undefined;
 
-    const capture = async (recordSample: boolean) => {
-      calls.clear();
-      operationMs.clear();
-      const started = performance.now();
-      const snapshot = await takeSnapshot(ask, snapshotParts);
-      const elapsed = performance.now() - started;
-      lastSnapshot = snapshot;
-      const ticketDetail = operationMs.get('ticket.get_many') ?? 0;
-      const programLinks = operationMs.get('program.links_for_tickets') ?? 0;
-      if (recordSample) {
+      const capture = async (recordSample: boolean) => {
+        calls.clear();
+        operationMs.clear();
+        const captureSession: Session = useSharedBoardCache
+          ? { ...session, cache: createBoardCache() }
+          : session;
+        const ask = async (name: string, input: Record<string, unknown>): Promise<unknown> => {
+          const operation = operationByName.get(name);
+          if (operation === undefined) throw new Error(`Snapshot asked for unregistered ${name}.`);
+          calls.set(name, (calls.get(name) ?? 0) + 1);
+          const started = performance.now();
+          try {
+            return (await execute(operation, captureSession, PERSON, input)).value;
+          } finally {
+            operationMs.set(name, (operationMs.get(name) ?? 0) + performance.now() - started);
+          }
+        };
+
+        const started = performance.now();
+        const snapshot = await takeSnapshot(ask, snapshotParts);
+        const elapsed = performance.now() - started;
+        lastSnapshot = snapshot;
+        if (!recordSample) return;
+
         snapshotSamples.push(elapsed);
-        ticketDetailSamples.push(ticketDetail);
-        programLinkSamples.push(programLinks);
-        remainderSamples.push(Math.max(0, elapsed - ticketDetail - programLinks));
         snapshotByteSamples.push(new TextEncoder().encode(JSON.stringify(snapshot)).byteLength);
+        const operationNames = new Set([...calls.keys(), ...operationMs.keys()]);
+        for (const name of operationNames) {
+          const callSeries = callSamples.get(name) ?? [];
+          const timeSeries = timeSamples.get(name) ?? [];
+          callSeries.push(calls.get(name) ?? 0);
+          timeSeries.push(operationMs.get(name) ?? 0);
+          callSamples.set(name, callSeries);
+          timeSamples.set(name, timeSeries);
+        }
         lastCalls = Object.fromEntries(calls);
+      };
+
+      for (let index = 0; index < WARMUP_RUNS; index += 1) await capture(false);
+      for (let index = 0; index < MEASURED_RUNS; index += 1) await capture(true);
+      if (lastSnapshot === undefined) throw new Error('The benchmark did not produce a snapshot.');
+      const pageAnswerCount = Object.keys(lastSnapshot.answers).filter((key) =>
+        key.startsWith('knowledge.page '),
+      ).length;
+      if (pageAnswerCount !== KNOWLEDGE_PAGE_COUNT) {
+        throw new Error(
+          `Expected ${KNOWLEDGE_PAGE_COUNT} page answers, received ${pageAnswerCount}.`,
+        );
       }
+      const operationProfile = [...timeSamples.entries()]
+        .map(([name, times]) => {
+          const callCounts = callSamples.get(name) ?? [];
+          return {
+            operation: name,
+            calls_p50: Math.round(percentile(callCounts, 0.5)),
+            calls_p95: Math.round(percentile(callCounts, 0.95)),
+            total_ms_p50: Math.round(percentile(times, 0.5)),
+            total_ms_p95: Math.round(percentile(times, 0.95)),
+          };
+        })
+        .sort((left, right) => right.total_ms_p50 - left.total_ms_p50);
+
+      return {
+        mode: useSharedBoardCache ? 'shared-board-cache-per-export' : 'uncached',
+        runs: MEASURED_RUNS,
+        warmup_runs: WARMUP_RUNS,
+        elapsed_ms_samples: snapshotSamples.map(Math.round),
+        elapsed_ms_p50: Math.round(percentile(snapshotSamples, 0.5)),
+        elapsed_ms_p95: Math.round(percentile(snapshotSamples, 0.95)),
+        snapshot_json_bytes: snapshotByteSamples.map(Math.round),
+        operation_profile: operationProfile,
+        last_run_operation_calls: lastCalls,
+        snapshot: lastSnapshot,
+      };
     };
 
-    for (let index = 0; index < WARMUP_RUNS; index += 1) await capture(false);
-    for (let index = 0; index < MEASURED_RUNS; index += 1) await capture(true);
-    if (lastSnapshot === undefined) throw new Error('The benchmark did not produce a snapshot.');
-    const pageAnswerCount = Object.keys(lastSnapshot.answers).filter((key) =>
-      key.startsWith('knowledge.page '),
-    ).length;
-    if (pageAnswerCount !== KNOWLEDGE_PAGE_COUNT) {
-      throw new Error(
-        `Expected ${KNOWLEDGE_PAGE_COUNT} page answers, received ${pageAnswerCount}.`,
-      );
-    }
-    const staticBrowser = await measureStaticBrowser(root, lastSnapshot);
+    const uncached = await measureMode(false);
+    const cached = await measureMode(true);
+    const staticBrowser = await measureStaticBrowser(root, cached.snapshot);
+    const { snapshot: _uncachedSnapshot, ...uncachedMetrics } = uncached;
+    const { snapshot: _cachedSnapshot, ...cachedMetrics } = cached;
 
     return {
       tickets: ticketCount,
@@ -282,20 +322,9 @@ async function benchmarkBoard(ticketCount: number): Promise<Record<string, unkno
       knowledge_page_body_chars_each: KNOWLEDGE_PAGE_BODY.length,
       knowledge_page_bodies_in_snapshot: true,
       portfolio_bytes: new TextEncoder().encode(portfolio?.content ?? '').byteLength,
-      runs: MEASURED_RUNS,
-      warmup_runs: WARMUP_RUNS,
-      elapsed_ms_samples: snapshotSamples.map(Math.round),
-      elapsed_ms_p50: Math.round(percentile(snapshotSamples, 0.5)),
-      elapsed_ms_p95: Math.round(percentile(snapshotSamples, 0.95)),
-      ticket_detail_ms_p50: Math.round(percentile(ticketDetailSamples, 0.5)),
-      ticket_detail_ms_p95: Math.round(percentile(ticketDetailSamples, 0.95)),
-      program_links_ms_p50: Math.round(percentile(programLinkSamples, 0.5)),
-      program_links_ms_p95: Math.round(percentile(programLinkSamples, 0.95)),
-      remainder_ms_p50: Math.round(percentile(remainderSamples, 0.5)),
-      remainder_ms_p95: Math.round(percentile(remainderSamples, 0.95)),
-      snapshot_json_bytes: snapshotByteSamples.map(Math.round),
+      uncached: uncachedMetrics,
+      shared_board_cache: cachedMetrics,
       static_browser: staticBrowser,
-      last_run_operation_calls: lastCalls,
     };
   } finally {
     cleanBenchmarkRoot(root);
@@ -312,7 +341,7 @@ console.log(
     {
       adapter: 'diskStorage; fsync disabled for this isolated local diagnostic sample',
       dataset:
-        'Synthetic linked Program items, ticket bodies, Clara activity events and knowledge-page records on disposable boards; snapshot contains page summaries, not page bodies.',
+        'Synthetic linked Program items, ticket bodies, Clara activity events and knowledge-page records on disposable boards; takeSnapshot captures each knowledge page body.',
       ticket_count_summaries: results,
       note: 'This sample measures the final HTML artifact and one headless Chromium load after ten timing runs. It does not establish remote-adapter behavior or a product export budget.',
     },

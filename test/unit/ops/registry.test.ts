@@ -24,6 +24,7 @@ import * as scan from '../../../library/ops/scan.js';
 import * as sprints from '../../../library/ops/sprints.js';
 import * as sync from '../../../library/ops/sync.js';
 import * as templates from '../../../library/ops/templates.js';
+import * as guarded from '../../../library/ops/ticket-guarded.js';
 import * as tickets from '../../../library/ops/tickets.js';
 import * as workflow from '../../../library/ops/workflow.js';
 
@@ -56,6 +57,7 @@ describe('the operations registry', () => {
       sprints,
       sync,
       templates,
+      guarded,
       tickets,
       workflow,
     ];

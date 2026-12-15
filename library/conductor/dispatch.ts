@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
 import { agreementMarkdown } from '../context/agreement.js';
 import { fence } from '../context/fence.js';
+import { currentProgramTicketContext, programContextUpdate } from '../context/program.js';
 import { contextMarkdown } from '../context/render.js';
 import { isoSeconds } from '../env.js';
 import { fail, isClaraError } from '../errors.js';
@@ -710,7 +711,7 @@ async function dispatchWork(options: DispatchOptions): Promise<DispatchResult> {
       // of the last attempt, so it is given the whole ticket as well.
       const followUp = async (then: string) =>
         adapter.capabilities.resume
-          ? then
+          ? `${then}\n\n${programContextUpdate(await currentProgramTicketContext(board.storage, [ticket.id]))}`
           : `${workPrompt(await call(ticketContext, actor, { id: ticket.id, budget: 40_000 }), opened.branch, true)}\n\n${then}`;
       const agentEnv = { CLARA_ACTOR: actor, CLARA_RUN: record.id, CLARA_TICKET: ticket.id };
       const log = store.log(record.id);

@@ -20,6 +20,7 @@ import { actorName, isAgent, priorityLabel, statusLabel } from '../../lib/format
 import { hueOf } from '../../lib/hue.js';
 import { answerTicket } from '../../state/actions.js';
 import { canChange, useClara } from '../../state/context.js';
+import { MembershipBadge } from '../program/membership.js';
 import { chatWords } from '../ticket/work.js';
 
 const SHOWN_LABELS = 3;
@@ -84,6 +85,7 @@ export function BoardCard({ card, tabbable, lifted, drop, onKeyDown, onPointerDo
         </p>
         <div class="card-meta" id={`${card.id}-meta`}>
           <Hidden>{statusLabel(card.status)}. </Hidden>
+          <MembershipBadge id={card.id} />
           {card.criteria.total > 0 ? (
             <span
               class={

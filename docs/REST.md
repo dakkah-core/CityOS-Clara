@@ -26,7 +26,7 @@ curl -s http://127.0.0.1:25272/api/ops/ticket.list \
 | Route | What it does |
 | --- | --- |
 | `GET /api/session` | Who the server acts as and which Clara it is: `{ "ok": true, "value": { "actor", "version" } }`, and `simulation`, what to say on every screen, when `clara demo` serves the board. A [hosted board](HOSTED.md) adds `account`: `{ "repo", "signedIn" }`, and `"canChange": false` when GitHub lets the signed-in account read the repository but not push to it. |
-| `POST /api/ops/<name>` | Runs one of the 100 [operations](#operations) below. |
+| `POST /api/ops/<name>` | Runs one of the 101 [operations](#operations) below. |
 | `GET /api/events` | The board as it changes, as Server-Sent Events; see [Live updates](#live-updates). |
 | `GET /api/attachments/<id>/<name>` | An attachment's bytes, such as `/api/attachments/GEN-12/shot.png`: `Content-Type` is the type read from the bytes (PNG, JPEG, GIF or WebP), with `X-Content-Type-Options: nosniff` and `Content-Disposition: inline`. A name that is not an attachment's is `400`, and a file that is missing or not one of those images is `404`. |
 
@@ -106,6 +106,7 @@ A comment line arrives every 25 seconds while nothing changes, so nothing betwee
 | [`ticket.list`](#ticketlist) | List tickets | yes |
 | [`ticket.next`](#ticketnext) | Find the next ticket to work on | yes |
 | [`ticket.update`](#ticketupdate) | Edit a ticket |  |
+| [`ticket.edit_guarded`](#ticketedit_guarded) | Edit a ticket with its observed file tag |  |
 | [`ticket.assign`](#ticketassign) | Assign a ticket |  |
 | [`ticket.move`](#ticketmove) | Move a ticket |  |
 | [`ticket.claim`](#ticketclaim) | Claim a ticket |  |
@@ -396,8 +397,8 @@ It takes an empty object, `{}`.
 
 | Field | Takes | Needed | What it is |
 | --- | --- | --- | --- |
-| `ticket_ids` | list of strings, up to 40 characters; up to 200 | yes |  |
-| `max_bytes` | whole number from 64000 to 2000000 |  |  |
+| `ticket_ids` | list of strings, up to 40 characters; up to 200 | yes | Selected-board ticket IDs, in the order to return them. |
+| `max_bytes` | whole number from 64000 to 2000000 |  | Maximum UTF-8 bytes for the complete response, up to 2,000,000. |
 
 ### ticket.context
 
@@ -481,6 +482,19 @@ It takes an empty object, `{}`.
 | `base` | string, up to 100000 characters |  | The body the edit started from. When the body is no longer this, nothing is saved. |
 | `refine` | true or false |  | True when this edit refines the ticket: the first time, the title and text as they were are kept in its "Original" section, and it is no longer raw. |
 | `why` | string, up to 500 characters |  | Why the change was made, in the words of the person who asked for it. |
+
+### ticket.edit_guarded
+
+**Edit a ticket with its observed file tag.** Applies one title, status or assignee change using the existing ticket policy. Requires the selected board key and the live ticket file tag observed by the caller. Does not validate Program membership or write the portfolio. On a stale tag, reload and review the change again.
+
+`POST /api/ops/ticket.edit_guarded`. Changes the board. Only a person may call it, as the local server does.
+
+| Field | Takes | Needed | What it is |
+| --- | --- | --- | --- |
+| `board_key` | string, up to 100 characters | yes | Key of the selected board when the edit was reviewed. |
+| `id` | string, up to 40 characters | yes | Ticket ID on the selected board. |
+| `expected_tag` | string, up to 1024 characters | yes | Live ticket file tag observed before review. |
+| `change` | any value | yes | One reviewed title, status or assignee change. |
 
 ### ticket.assign
 

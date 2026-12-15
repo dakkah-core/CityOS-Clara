@@ -124,6 +124,8 @@ async function questions(
 
 /** The parts of `board.get`'s answer the snapshot reads. */
 interface BoardShape {
+  version: string;
+  config: { key: string };
   tickets: { id: string; type: string }[];
   sprints: { id: string }[];
 }
@@ -140,7 +142,8 @@ async function answer(ask: Ask, name: string, input: Record<string, unknown>) {
 
 /**
  * Takes a snapshot of the board: asks every question the page will ask that it cannot answer
- * itself, one at a time, so the numbers all come from one reading of the board.
+ * itself, one at a time. Read operations are separate observations; ticket and Program batches
+ * must agree with each other and the initial board projection or their successful rows are refused.
  */
 export async function takeSnapshot(
   ask: Ask,
@@ -183,12 +186,25 @@ export async function takeSnapshot(
       return;
     }
     const response = batch.value as {
+      board_key?: unknown;
+      board_version?: unknown;
       ticket_source_receipt?: unknown;
       entries?: Array<
         | { ticket_id: string; value: unknown }
         | { ticket_id: string; error: { code: string; message: string; hint: string } }
       >;
     };
+    if (response.board_key !== board.config.key || response.board_version !== board.version) {
+      ticketReadCommonFailure = true;
+      addTicketBatchError(ids, {
+        error: {
+          code: 'CONFLICT',
+          message: 'The selected board changed after its static snapshot projection was read.',
+          hint: 'No ticket details or Program links from this export are shown together. Export the board again.',
+        },
+      });
+      return;
+    }
     const entries = response.entries ?? [];
     const overBudget =
       entries.length === ids.length &&
@@ -314,6 +330,19 @@ export async function takeSnapshot(
           | { kind: 'error'; error: { code: string; message: string; hint: string } };
       }>;
     };
+    if (response.board_key !== board.config.key || response.board_version !== board.version) {
+      const refusal: SnapshotAnswer = {
+        error: {
+          code: 'CONFLICT',
+          message: 'The selected board changed after its static snapshot projection was read.',
+          hint: 'No ticket details or Program links from this export are shown together. Export the board again.',
+        },
+      };
+      programBatchRefusal = refusal;
+      programReadCommonFailure = true;
+      for (const id of ids) addProgramAnswer(id, refusal);
+      continue;
+    }
     if (typeof response.ticket_source_receipt !== 'string') {
       const refusal: SnapshotAnswer = {
         error: {

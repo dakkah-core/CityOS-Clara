@@ -28,6 +28,7 @@ import { duration } from '../../lib/runs.js';
 import { useClara } from '../../state/context.js';
 import { formatRoute } from '../../state/router.js';
 import { isRefusal } from '../../state/store.js';
+import { CurrentTicketMembership } from '../program/membership.js';
 import { useReading } from '../reading.js';
 import { chatWords } from '../ticket/work.js';
 
@@ -532,6 +533,7 @@ export function ReviewView() {
         </div>
       ) : (
         <div class="run-detail">
+          <CurrentTicketMembership key={card.id} id={card.id} />
           <Room key={card.id} card={card} />
         </div>
       )}

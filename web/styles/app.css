@@ -8580,3 +8580,20 @@ a.home-ticket:hover .home-title {
   outline: var(--clara-ring) solid var(--clara-focus);
   outline-offset: 0;
 }
+.program-membership-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.program-membership-badge {
+  display: inline-block;
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted, inherit);
+  font-size: 0.75rem;
+}

@@ -108,6 +108,17 @@ export function InsightsView() {
           <span class="insights-span">{spanWord(flow, today)}</span>
         )}
       </div>
+      <p class="report-empty">
+        These reports use Clara ticket history. Current Program links do not establish membership
+        during the reporting window.
+        {store.connection.value === 'snapshot' ? null : (
+          <>
+            {' '}
+            <a href={formatRoute({ view: 'program', params: {} })}>Open the current Program view</a>
+            .
+          </>
+        )}
+      </p>
       <FlowPart flow={flow} />
       <ForecastPart reading={forecast} today={today} days={days} />
       <WorkPart reading={work} days={days} />
