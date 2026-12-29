@@ -3,7 +3,7 @@
  * every machine and every run. To explore, set `CLARA_PROPERTY_SEED=random`, or a number to
  * replay a failure, and `CLARA_PROPERTY_RUNS` to try more cases.
  */
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 const DEFAULT_SEED = 20261116;
 const DEFAULT_RUNS = 200;

@@ -1,5 +1,5 @@
 /** The badge (D12, D-131): what it says, how it is drawn, and what it does with hostile text. */
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   BADGE_COLOURS,

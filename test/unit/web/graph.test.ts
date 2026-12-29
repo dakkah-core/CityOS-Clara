@@ -3,7 +3,7 @@
  * long edges, loops set aside, fewer crossings than the board's order, and what each ticket on
  * the graph says while agents work.
  */
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Run, Runs, Sprint } from '../../../web/client/types.js';
 import {
