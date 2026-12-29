@@ -560,7 +560,12 @@ describe('Clara inside another app (C4.9)', () => {
     });
     const host = new Hono();
     host.get('/', (c) => c.text('The host app'));
-    host.mount('/clara', clara.fetch);
+    // Forward the sub-application's own path while preserving the request body and headers.
+    host.all('/clara/*', (c) => {
+      const url = new URL(c.req.url);
+      url.pathname = url.pathname.slice('/clara'.length) || '/';
+      return clara.fetch(new Request(url, c.req.raw));
+    });
 
     const signedIn = { authorization: 'Bearer host-session', 'content-type': 'application/json' };
     const read = await host.request('/clara/api/ops/board.get', {
